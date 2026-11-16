@@ -1,9 +1,12 @@
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import StaticPool
 
 from app.core.config import get_settings
-from app.db.base import Base
+from app.db.base import Base, get_session
+from app.main import create_app
 
 
 @pytest.fixture()
@@ -20,3 +23,22 @@ def session(settings):
     Base.metadata.create_all(engine)
     with Session(engine) as s:
         yield s
+
+
+@pytest.fixture()
+def client(settings):
+    engine = create_engine(
+        f"sqlite:///{settings.root}/api.db",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+
+    def _override():
+        with Session(engine) as s:
+            yield s
+
+    app = create_app()
+    app.dependency_overrides[get_session] = _override
+    with TestClient(app) as c:
+        yield c
