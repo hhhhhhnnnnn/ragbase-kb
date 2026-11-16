@@ -40,7 +40,7 @@
 - Test: `tests/test_logger.py`（新建）、`tests/test_kb_service.py`、`tests/test_db_models.py`、`tests/test_config.py`（各追加用例）
 
 **Interfaces:**
-- Produces: `get_logger(name: str) -> Logger`——**每次调用为该 name 注册独立文件 sink**（幂等，`_configured_names: set` 去重；`enqueue=False` 以保证测试确定性，轮转参数不变）；`kbs.create_kb` 额外拒绝 Windows 保留名（`con/prn/aux/nul/com1-9/lpt1-9`，大小写不敏感）与长度 >50；`kbs.delete_kb` 级联删除该库的 `kb_chunk`、`kb_file` 行再删库行与向量目录；`IngestError(Exception)`（Task 6 使用）；Settings 新字段见 Global Constraints
+- Produces: `get_logger(name: str) -> "Logger"`——**三件套语义**：`_configured_console: bool`（全局控制台 sink 只注册一次，`logger.remove()` 清默认 sink 后挂 stderr，无 filter，看全部消息）；`_configured_files: set[str]`（每 name 一个文件 sink，`logger.add(logs_dir/f"{name}.log", rotation="10 MB", retention=5, enqueue=False, filter=lambda record, _name=name: record["extra"].get("name") == _name)`——**filter 必须配 `logger.bind(name=name)` 使用，否则每个文件会收到全量日志**；`_name=name` 默认参数固化闭包值）；返回 `logger.bind(name=name)`。`enqueue=False` 为测试确定性（同步落盘）；`kbs.create_kb` 额外拒绝 Windows 保留名（`con/prn/aux/nul/com1-9/lpt1-9`，大小写不敏感）与长度 >50；`kbs.delete_kb` 级联删除该库的 `kb_chunk`、`kb_file` 行再删库行与向量目录；`IngestError(Exception)`（Task 6 使用）；Settings 新字段见 Global Constraints
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -54,6 +54,11 @@ def test_get_logger_per_name_file_sinks(settings):
     get_logger("beta").info("msg-b")
     assert (settings.logs_dir / "alpha.log").exists()
     assert (settings.logs_dir / "beta.log").exists()
+    # 分流必须真实：各自文件只含自己的消息，不含对方的消息
+    alpha = (settings.logs_dir / "alpha.log").read_text(encoding="utf-8")
+    beta = (settings.logs_dir / "beta.log").read_text(encoding="utf-8")
+    assert "msg-a" in alpha and "msg-b" not in alpha
+    assert "msg-b" in beta and "msg-a" not in beta
 ```
 
 `tests/test_kb_service.py` 追加：
@@ -116,7 +121,7 @@ Expected: FAIL（logger beta.log 不存在；保留名未被拒；级联后 KBFi
 
 - [ ] **Step 3: Implement**
 
-- `logger.py`：`_configured_console`（全局 console sink 只注册一次）+ `_configured_files: set[str]`（每 name 一个 `logger.add(logs_dir/f"{name}.log", rotation="10 MB", retention=5, enqueue=False)`）；返回类型标注 `-> "Logger"`
+- `logger.py`：按 Interfaces 的三件套语义实现——`_configured_console` bool 守卫（`logger.remove()` + stderr sink，一次）、`_configured_files: set[str]` 守卫（每 name 一个带 filter 的文件 sink，一次）、返回 `logger.bind(name=name)`；返回类型标注 `-> "Logger"`（loguru 0.8 已导出 Logger 类型，引号写法为兼容保守版）。注意 filter 的闭包晚绑定陷阱：必须用默认参数 `_name=name` 固化
 - `kb_service.py`：`_RESERVED = {"con","prn","aux","nul", *[f"com{i}" for i in range(1,10)], *[f"lpt{i}" for i in range(1,10)]}`，`create_kb` 校验 `name.lower() in _RESERVED` 或 `len(name) > 50` → `ValueError`；`delete_kb` 先按 `kb_id` 删 `kb_chunk` 行、再删 `kb_file` 行、再删 `kb` 行（各自 commit），最后删向量目录（M1 逻辑保留）
 - `errors.py`：追加 `class IngestError(Exception)`
 - `models.py`：`KBFile` 增加 `error_msg: Mapped[str | None] = mapped_column(Text, nullable=True)`
