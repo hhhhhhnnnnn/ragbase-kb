@@ -54,6 +54,26 @@ class Settings(BaseSettings):
     api_host: str = "127.0.0.1"
     api_port: int = 8900
 
+    # ── M2 摄取流水线 ──
+    embedding_base_url: str = "https://embed.example.com/v1"
+    """OpenAI 兼容 Embedding API 地址（不含 /embeddings 后缀）。"""
+    embedding_api_key: str = ""
+    """Embedding API 密钥；生产环境建议经环境变量 RAGBASE_EMBEDDING_API_KEY 提供。"""
+    embedding_model: str = "bge-large-zh-v1.5"
+    """当前生效的 Embedding 模型名；rebuild 全库重建时回写 kb.embed_model。"""
+    embedding_batch_size: int = 16
+    """单批嵌入的文本条数。"""
+    embedding_timeout: float = 60.0
+    """Embedding 请求超时（秒）。"""
+    chunk_size: int = 750
+    """分块目标长度（字符）。"""
+    chunk_overlap: int = 150
+    """相邻块重叠字符数，必须小于 chunk_size。"""
+    title_enhance: bool = True
+    """Markdown 摄取时把所在标题前置到每个分块。"""
+    max_file_mb: int = 20
+    """单文件上传体积上限（MB），超出返回 413。"""
+
     @property
     def data_dir(self) -> Path:
         return self.root / "data"

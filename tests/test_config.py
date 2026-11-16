@@ -79,3 +79,25 @@ def test_yaml_overrides_defaults(tmp_path, monkeypatch):
     finally:
         yaml_path.write_text(original, encoding="utf-8")  # 还原模板，避免污染仓库与其余用例
         get_settings.cache_clear()
+
+
+def test_m2_config_defaults(tmp_path, monkeypatch):
+    monkeypatch.setenv("RAGBASE_ROOT", str(tmp_path))
+    get_settings.cache_clear()
+    s = get_settings()
+    assert s.embedding_base_url == "https://embed.example.com/v1"
+    assert s.embedding_api_key == "" and s.embedding_model == "bge-large-zh-v1.5"
+    assert s.embedding_batch_size == 16 and s.embedding_timeout == 60
+    assert s.chunk_size == 750 and s.chunk_overlap == 150
+    assert s.title_enhance is True and s.max_file_mb == 20
+
+
+def test_m2_config_defaults(tmp_path,monkeypatch):
+    monkeypatch.setenv("RAGBASE_ROOT",str(tmp_path))
+    get_settings.cache_clear()
+    s=get_settings()
+    assert s.embedding_base_url == "https://embed.example.com/v1"
+    assert s.embedding_api_key == "" and s.embedding_model == "bge-large-zh-v1.5"
+    assert s.embedding_batch_size == 16 and s.embedding_timeout == 60
+    assert s.chunk_size == 750 and s.chunk_overlap == 150
+    assert s.title_enhance is True and s.max_file_mb == 20

@@ -16,3 +16,29 @@ default_embed_model: "bge-large-zh-v1.5"
 # api_host / api_port: API 服务绑定地址与端口
 api_host: "127.0.0.1"
 api_port: 8900
+
+# ── M2 摄取流水线 ────────────────────────────────────────────
+# embedding_base_url: OpenAI 兼容 Embedding API 地址（不含 /embeddings 后缀）
+embedding_base_url: "https://embed.example.com/v1"
+
+# embedding_api_key: Embedding API 密钥；生产建议用环境变量 RAGBASE_EMBEDDING_API_KEY 提供
+embedding_api_key: ""
+
+# embedding_model: 当前生效的 Embedding 模型名（全库重建时回写 kb.embed_model）
+embedding_model: "bge-large-zh-v1.5"
+
+# embedding_batch_size: 单批嵌入的文本条数
+embedding_batch_size: 16
+
+# embedding_timeout: Embedding 请求超时（秒）
+embedding_timeout: 60
+
+# chunk_size / chunk_overlap: 分块目标长度与相邻块重叠字符数（overlap 必须小于 size）
+chunk_size: 750
+chunk_overlap: 150
+
+# title_enhance: Markdown 摄取时把所在标题前置到每个分块，提升检索召回
+title_enhance: true
+
+# max_file_mb: 单文件上传体积上限（MB），超出返回 413
+max_file_mb: 20
