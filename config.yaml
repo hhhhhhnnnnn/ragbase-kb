@@ -1,0 +1,18 @@
+# ragbase 配置文件：以下值与内置默认一致，可按需修改。
+# 环境变量优先级高于本文件，变量名为 RAGBASE_ + 大写字段名，如 RAGBASE_ROOT、RAGBASE_API_PORT。
+
+# root: 数据根目录，默认项目根；数据落在 <root>/data 下
+# root: .
+
+# database_url: SQLAlchemy 连接 URI，默认 SQLite；生产可切换 mysql+pymysql://user:pwd@host:3306/dbname
+database_url: "sqlite:///./data/ragbase.db"
+
+# log_level: 日志级别（INFO / DEBUG / WARNING ...）
+log_level: "INFO"
+
+# default_embed_model: 新建知识库的默认 Embedding 模型
+default_embed_model: "bge-large-zh-v1.5"
+
+# api_host / api_port: API 服务绑定地址与端口
+api_host: "127.0.0.1"
+api_port: 8900
