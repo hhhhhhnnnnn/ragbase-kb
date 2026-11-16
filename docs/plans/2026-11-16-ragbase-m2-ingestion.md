@@ -40,7 +40,7 @@
 - Test: `tests/test_logger.py`（新建）、`tests/test_kb_service.py`、`tests/test_db_models.py`、`tests/test_config.py`（各追加用例）
 
 **Interfaces:**
-- Produces: `get_logger(name: str) -> "Logger"`——**三件套语义**：`_configured_console: bool`（全局控制台 sink 只注册一次，`logger.remove()` 清默认 sink 后挂 stderr，无 filter，看全部消息）；`_configured_files: set[str]`（每 name 一个文件 sink，`logger.add(logs_dir/f"{name}.log", rotation="10 MB", retention=5, enqueue=False, filter=lambda record, _name=name: record["extra"].get("name") == _name)`——**filter 必须配 `logger.bind(name=name)` 使用，否则每个文件会收到全量日志**；`_name=name` 默认参数固化闭包值）；返回 `logger.bind(name=name)`。`enqueue=False` 为测试确定性（同步落盘）；`kbs.create_kb` 额外拒绝 Windows 保留名（`con/prn/aux/nul/com1-9/lpt1-9`，大小写不敏感）与长度 >50；`kbs.delete_kb` 级联删除该库的 `kb_chunk`、`kb_file` 行再删库行与向量目录；`IngestError(Exception)`（Task 6 使用）；Settings 新字段见 Global Constraints
+- Produces: `get_logger(name: str) -> "Logger"`——**三件套语义**：`_configured_console: bool`（全局控制台 sink 只注册一次，`logger.remove()` 清默认 sink 后挂 stderr，无 filter，看全部消息）；`_configured_files: set[str]`（每 name 一个文件 sink，`logger.add(logs_dir/f"{name}.log", rotation="10 MB", retention=5, enqueue=False, filter=lambda record, _name=name: record["extra"].get("name") == _name)`——**filter 必须配 `logger.bind(name=name)` 使用，否则每个文件会收到全量日志**；`_name=name` 默认参数固化闭包值）；返回 `logger.bind(name=name)`。`enqueue=False` 为测试确定性（同步落盘）；`kbs.create_kb` 额外拒绝 Windows 保留名（`con/prn/aux/nul/com1-9/lpt1-9`，大小写不敏感）与长度 >50，**且建库时清除同名残留向量目录（防同名重建继承旧索引）**；`kbs.delete_kb` 级联策略：同一事务内按 `kb_chunk`（按 kb_id）→ `kb_file`（按 kb_id）→ `conversation.kb_id` 置 NULL（detach：保留对话历史、摘除死引用）→ `kb` 行的顺序删除，**单次 commit（全有或全无）**，成功后 `shutil.rmtree(vectorstores_dir/<name>, ignore_errors=True)`；`IngestError(Exception)`（Task 6 使用）；Settings 新字段见 Global Constraints
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -83,6 +83,28 @@ def test_delete_kb_cascades_files_and_chunks(session, settings):
     assert kbs.delete_kb(session, kb.name) is True
     assert session.execute(select(KBFile)).scalar_one_or_none() is None
     assert session.execute(select(KBChunk)).scalar_one_or_none() is None
+
+
+def test_delete_kb_detaches_conversations(session):
+    # 对话与库是可选关联：删库 detach（kb_id 置 NULL 保留历史），不删除对话
+    from app.db.models import Conversation
+    from sqlalchemy import select
+
+    kb = _mk(session)
+    session.add(Conversation(title="历史对话", kb_id=kb.id))
+    session.commit()
+    assert kbs.delete_kb(session, kb.name) is True
+    conv = session.execute(select(Conversation)).scalar_one()
+    assert conv.kb_id is None and conv.title == "历史对话"
+
+
+def test_create_kb_clears_stale_vector_dir(session, settings):
+    # 同名重建不得继承旧库向量：建库时清残留目录
+    stale = settings.vectorstores_dir / "samples"
+    stale.mkdir(parents=True)
+    (stale / "index.faiss").write_text("old", encoding="utf-8")
+    _mk(session)
+    assert not stale.exists()
 ```
 
 `tests/test_db_models.py` 追加：
@@ -122,7 +144,7 @@ Expected: FAIL（logger beta.log 不存在；保留名未被拒；级联后 KBFi
 - [ ] **Step 3: Implement**
 
 - `logger.py`：按 Interfaces 的三件套语义实现——`_configured_console` bool 守卫（`logger.remove()` + stderr sink，一次）、`_configured_files: set[str]` 守卫（每 name 一个带 filter 的文件 sink，一次）、返回 `logger.bind(name=name)`；返回类型标注 `-> "Logger"`（loguru 0.8 已导出 Logger 类型，引号写法为兼容保守版）。注意 filter 的闭包晚绑定陷阱：必须用默认参数 `_name=name` 固化
-- `kb_service.py`：`_RESERVED = {"con","prn","aux","nul", *[f"com{i}" for i in range(1,10)], *[f"lpt{i}" for i in range(1,10)]}`，`create_kb` 校验 `name.lower() in _RESERVED` 或 `len(name) > 50` → `ValueError`；`delete_kb` 先按 `kb_id` 删 `kb_chunk` 行、再删 `kb_file` 行、再删 `kb` 行（各自 commit），最后删向量目录（M1 逻辑保留）
+- `kb_service.py`：`_RESERVED = {"con","prn","aux","nul", *[f"com{i}" for i in range(1,10)], *[f"lpt{i}" for i in range(1,10)]}`，`create_kb` 校验 `name.lower() in _RESERVED` 或 `len(name) > 50` → `ValueError`；**`create_kb` 插入成功后清除同名残留向量目录**（`shutil.rmtree(..., ignore_errors=True)`，目录存在才删——同名重建不得继承旧索引）；`delete_kb` 在同一事务内按序执行：删 `kb_chunk`（按 kb_id）→ 删 `kb_file`（按 kb_id）→ `UPDATE conversation SET kb_id=NULL WHERE kb_id=:id`（detach）→ 删 `kb` 行 → **单次 commit**（全有或全无，失败整体回滚）；成功后删向量目录（M1 逻辑保留：`ignore_errors=True`、目录存在才删）
 - `errors.py`：追加 `class IngestError(Exception)`
 - `models.py`：`KBFile` 增加 `error_msg: Mapped[str | None] = mapped_column(Text, nullable=True)`
 - `config.py`/`config.yaml`：九个新字段按 Global Constraints 默认值落全（含模板注释）
