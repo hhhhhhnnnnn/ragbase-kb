@@ -214,7 +214,7 @@ def test_adjacent_chunks_overlap():
         return {ln for ln in s.split("\n") if ln}
 
     for a, b in zip(chunks, chunks[1:]):
-        assert lines(a) & lines(b), "相邻块必须共享重叠行"
+        assert lines(a.content) & lines(b.content), "相邻块必须共享重叠行"
 
 
 def test_no_separator_long_text_terminates():
