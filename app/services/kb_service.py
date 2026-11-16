@@ -6,6 +6,7 @@ import shutil
 from typing import Optional
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -22,7 +23,12 @@ def create_kb(session: Session, *, name: str, description: str, embed_model: str
         raise KbExistsError(f"知识库已存在: {name}")
     kb = KB(name=name, description=description, embed_model=embed_model)
     session.add(kb)
-    session.commit()
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        # 并发窗口：预查通过后提交撞 kb.name 唯一约束 → 与预查同样映射为 KbExistsError
+        session.rollback()
+        raise KbExistsError(f"知识库已存在: {name}") from exc
     return kb
 
 

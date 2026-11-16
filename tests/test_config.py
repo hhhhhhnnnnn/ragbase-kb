@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 
 
 def test_settings_defaults_without_yaml(tmp_path, monkeypatch):
@@ -10,6 +10,45 @@ def test_settings_defaults_without_yaml(tmp_path, monkeypatch):
     assert s.database_url == "sqlite:///./data/ragbase.db"
     assert s.api_port == 8900
     assert s.default_embed_model == "bge-large-zh-v1.5"
+
+
+def test_corrupt_yaml_boots_with_defaults(tmp_path, monkeypatch):
+    # Review Focus #2：config.yaml 损坏（解析失败）必须以内置默认值启动，不能崩溃
+    monkeypatch.setenv("RAGBASE_ROOT", str(tmp_path))
+    yaml_path = Path(__file__).resolve().parent.parent / "config.yaml"
+    original = yaml_path.read_text(encoding="utf-8")
+    yaml_path.write_text("api_port: [ unclosed", encoding="utf-8")
+    try:
+        get_settings.cache_clear()
+        s = get_settings()
+        assert s.api_port == 8900 and s.root == tmp_path
+    finally:
+        yaml_path.write_text(original, encoding="utf-8")
+        get_settings.cache_clear()
+
+
+def test_type_invalid_yaml_falls_back_to_defaults(tmp_path, monkeypatch):
+    # Review Focus #2 的变体：YAML 能解析但字段类型非法 → 校验失败也必须兜底
+    monkeypatch.setenv("RAGBASE_ROOT", str(tmp_path))
+    yaml_path = Path(__file__).resolve().parent.parent / "config.yaml"
+    original = yaml_path.read_text(encoding="utf-8")
+    yaml_path.write_text("api_port: abc\n", encoding="utf-8")
+    try:
+        get_settings.cache_clear()
+        s = get_settings()
+        assert s.api_port == 8900 and s.root == tmp_path
+    finally:
+        yaml_path.write_text(original, encoding="utf-8")
+        get_settings.cache_clear()
+
+
+def test_missing_yaml_file_boots(tmp_path, monkeypatch):
+    # yaml_file 指向不存在的路径：告警并以内置默认值启动
+    monkeypatch.setenv("RAGBASE_ROOT", str(tmp_path))
+    monkeypatch.setitem(Settings.model_config, "yaml_file", tmp_path / "nope.yaml")
+    get_settings.cache_clear()
+    s = get_settings()
+    assert s.api_port == 8900 and s.root == tmp_path
 
 
 def test_root_anchors_to_package_not_cwd(tmp_path, monkeypatch):

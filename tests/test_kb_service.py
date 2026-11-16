@@ -1,5 +1,6 @@
 import pytest
 
+from app.db.models import KB
 from app.services import kb_service as kbs
 from app.services.errors import KbExistsError
 
@@ -20,6 +21,16 @@ def test_create_duplicate_raises(session):
     _mk(session)
     with pytest.raises(KbExistsError):
         _mk(session)
+
+
+def test_create_duplicate_race_maps_to_kb_exists_error(session, monkeypatch):
+    # Review Focus #4 并发窗口：预查通过、提交撞唯一约束 → 必须映射为
+    # KbExistsError（API 层 409），而不是裸 IntegrityError（500）
+    session.add(KB(name="race", description="", embed_model="e"))
+    session.commit()
+    monkeypatch.setattr(kbs, "get_kb", lambda s, name: None)  # 模拟预查盲区
+    with pytest.raises(KbExistsError):
+        kbs.create_kb(session, name="race", description="d", embed_model="e")
 
 
 def test_create_kb_rejects_path_unsafe_name(session):

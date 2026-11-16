@@ -1,7 +1,9 @@
 """全局配置：pydantic-settings + 项目根单文件 config.yaml，环境变量 RAGBASE_* 优先。"""
 from __future__ import annotations
 
+from collections.abc import Sequence
 from functools import lru_cache
+import os
 from pathlib import Path
 
 from loguru import logger
@@ -12,6 +14,30 @@ from pydantic_settings import (
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+class _TolerantYamlSource(YamlConfigSettingsSource):
+    """config.yaml 缺失/损坏时告警并视为空配置（内置默认值兜底），保证应用可启动。"""
+
+    def _read_files(self, files, deep_merge=False):
+        if files is None:
+            return {}
+        raw_files = (
+            files if isinstance(files, Sequence) and not isinstance(files, str) else [files]
+        )
+        merged: dict = {}
+        for file in raw_files:
+            file_path = Path(file).expanduser() if isinstance(file, (str, Path)) else file
+            if isinstance(file_path, Path) and not file_path.is_file():
+                logger.warning(f"config.yaml 不存在，使用内置默认值: {file_path}")
+                continue
+            try:
+                updating = self._read_file(file_path) or {}
+            except Exception as exc:
+                logger.warning(f"config.yaml 解析失败，已忽略: {file_path} ({exc})")
+                continue
+            merged.update(updating)
+        return merged
 
 
 class Settings(BaseSettings):
@@ -57,7 +83,7 @@ class Settings(BaseSettings):
         return (
             init_settings,
             env_settings,
-            YamlConfigSettingsSource(settings_cls),
+            _TolerantYamlSource(settings_cls),
             file_secret_settings,
         )
 
@@ -66,9 +92,15 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     try:
         settings = Settings()
-    except Exception as exc:  # config.yaml 缺失/损坏时以内置默认值启动
-        logger.warning(f"config.yaml 加载失败，使用内置默认值: {exc}")
-        settings = Settings(_env_ignore_empty=True)
+    except Exception as exc:
+        # YAML 能解析但字段校验失败等情形：回退到内置默认值 + 环境变量（跳过校验），保证可启动
+        logger.warning(f"配置加载失败，使用内置默认值: {exc}")
+        values = {name: field.default for name, field in Settings.model_fields.items()}
+        for name in Settings.model_fields:
+            env_value = os.environ.get(f"RAGBASE_{name.upper()}")
+            if env_value is not None:
+                values[name] = Path(env_value) if name == "root" else env_value
+        settings = Settings.model_construct(**values)
 
     for p in (
         settings.data_dir,
