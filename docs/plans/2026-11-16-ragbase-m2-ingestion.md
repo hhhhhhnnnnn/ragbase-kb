@@ -776,7 +776,7 @@ Expected: FAIL（`ModuleNotFoundError: app.services.ingest_service`）
 
 - [ ] **Step 3: Implement**
 
-`ingest_service.py` 按 Interfaces 实现。两条纪律：**清理先于写入**（reingest/rebuild 先删旧 chunk 行与旧向量再写入新数据）；**失败路径尽力清理后 re-raise**（embedding 失败抛 `EmbeddingError`、空文本抛 `IngestError`，API 层分别映射 502 / 422）。`delete_file` 与 `reingest` 里 store 由调用方传入（同一 kb 复用同一实例，避免重复加载索引）。上传落盘目录 `settings.uploads_dir / kb_name`。
+`ingest_service.py` 按 Interfaces 实现。四条纪律：**清理先于写入**（reingest/rebuild 先删旧 chunk 行与旧向量再写入新数据；收集现存 id 必须在删行之前）；**插入用 `session.flush()` 而非 commit**——flush 分配 chunk 主键（作向量 id），行仅存在于事务内，向量 id 列表在 flush 后立即捕获为本地变量，全流程成功后连同 `status=success` 单次 commit；**失败路径三步**——`session.rollback()` 撤销未提交行、`store.remove_ids(捕获的 id 列表)` 移除已入索引向量、`status=failed / error_msg（截断500字符）` 单独 commit，然后原样 re-raise（embedding 失败抛 `EmbeddingError`、空文本抛 `IngestError`，API 层分别映射 502 / 422）；**状态流转即时提交**（`running` / `failed` 必须持久化可观测）。`delete_file` 与 `reingest` 里 store 由调用方传入（同一 kb 复用同一实例，避免重复加载索引）。上传落盘目录 `settings.uploads_dir / kb_name`。`chunk_size/chunk_overlap` 覆盖参数用 `is not None` 判断（不能用 `or`，显式 0 会被吞）；`delete_file` 末尾必须 `store.save()`（否则磁盘旧向量复活）；现存 chunk id 的查询只应存在于 `_drop_old_chunks` 内部——except 路径用 flush 后捕获的 id 副本，禁止失败后回查数据库。
 
 - [ ] **Step 4: Run tests to verify they pass**
 
