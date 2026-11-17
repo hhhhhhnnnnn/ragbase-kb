@@ -5,15 +5,16 @@ import re
 import shutil
 from typing import Optional
 
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.db.models import KB
+from app.db.models import KB, Conversation, KBChunk, KBFile
 from app.services.errors import KbExistsError
 
 NAME_RE = re.compile(r"^[\w-]+$")
+_RESERVED={"con","prn","aux","nul",*[f"com{i}" for i in range(1,10)],*[f"lpt{i}" for i in range(1,10)]}
 
 
 def create_kb(session: Session, *, name: str, description: str, embed_model: str) -> KB:
@@ -21,6 +22,8 @@ def create_kb(session: Session, *, name: str, description: str, embed_model: str
         raise ValueError(f"非法知识库名称: {name!r}")
     if get_kb(session, name) is not None:
         raise KbExistsError(f"知识库已存在: {name}")
+    if name.lower() in _RESERVED or len(name)>50:
+        raise ValueError(f"保留知识库名：{name}")
     kb = KB(name=name, description=description, embed_model=embed_model)
     session.add(kb)
     try:
@@ -53,7 +56,11 @@ def delete_kb(session: Session, name: str) -> bool:
     kb = get_kb(session, name)
     if kb is None:
         return False
-    session.delete(kb)
+    # 同一事务内子表 → detach 对话 → 库行，单次 commit（全有或全无，失败整体回滚）
+    session.execute(delete(KBChunk).where(KBChunk.kb_id == kb.id))
+    session.execute(delete(KBFile).where(KBFile.kb_id == kb.id))
+    session.execute(update(Conversation).where(Conversation.kb_id == kb.id).values(kb_id=None))
+    session.execute(delete(KB).where(KB.id == kb.id))
     session.commit()
     vdir = get_settings().vectorstores_dir / name
     if vdir.exists():

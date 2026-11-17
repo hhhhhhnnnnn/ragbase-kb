@@ -3,9 +3,11 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
+import uvicorn
 from fastapi import FastAPI
 
 from app import __version__
+from app.api.files import files_router
 from app.api.kb import kb_router
 from app.db.base import init_db
 
@@ -24,4 +26,9 @@ def create_app() -> FastAPI:
         return {"status": "ok", "version": __version__}
 
     app_.include_router(kb_router)
+    app_.include_router(files_router)
     return app_
+
+
+if __name__ == "__main__":
+    uvicorn.run("app.main:create_app", host="0.0.0.0", port=8000, reload=True)

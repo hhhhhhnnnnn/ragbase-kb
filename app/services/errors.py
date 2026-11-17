@@ -7,3 +7,6 @@ class KbExistsError(Exception):
 
 class KbNotFoundError(Exception):
     """知识库不存在。"""
+
+class IngestError(Exception):
+    "向量初始化失败"

@@ -8,21 +8,31 @@ from loguru import logger
 from app.core.config import get_settings
 
 _configured = False
+_configured_console=False
+_configured_files: set[str]=set()
 
 
-def get_logger(name: str):
-    global _configured
-    if not _configured:
-        settings = get_settings()
-        settings.logs_dir.mkdir(parents=True, exist_ok=True)
+def get_logger(name: str)->"Logger":
+    global _configured_console
+    settings=get_settings()
+
+    if not _configured_console:
         logger.remove()
-        logger.add(sys.stderr, level=settings.log_level)
+
         logger.add(
-            settings.logs_dir / f"{name}.log",
+            sys.stderr,
+            level=settings.log_level,
+        )
+        _configured_console=True
+
+    if name not in _configured_files:
+        logger.add(
+           settings.logs_dir /f"{name}.log",
             level=settings.log_level,
             rotation="10 MB",
             retention=5,
-            enqueue=True,
+            enqueue=False,
+            filter=lambda record,_name=name: record["extra"].get("name") == _name
         )
-        _configured = True
-    return logger
+        _configured_files.add(name)
+    return logger.bind(name=name)

@@ -4,10 +4,14 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.api.deps import get_embedder, get_store_factory
+from app.api.files import _detail
 from app.api.schemas import KbCreate, KbOut, KbUpdate
 from app.db.base import get_session
+from app.rag.embedder import EmbeddingError
 from app.services import kb_service as kbs
-from app.services.errors import KbExistsError
+from app.services.errors import KbExistsError, KbNotFoundError
+from app.services import ingest_service as ing
 
 kb_router = APIRouter(prefix="/api/v1/kb", tags=["kb"])
 
@@ -52,3 +56,19 @@ def delete_kb(name: str, session: Session = Depends(get_session)) -> dict:
     if not kbs.delete_kb(session, name):
         raise HTTPException(status_code=404, detail=f"知识库不存在: {name}")
     return {"ok": True}
+
+
+@kb_router.post("/{name}/rebuild")
+def rebuild_kb(
+    name: str,
+    session: Session = Depends(get_session),
+    embedder=Depends(get_embedder),
+    store_factory=Depends(get_store_factory),
+) -> dict:
+    try:
+        n = ing.rebuild_kb(session, name, embedder=embedder, store_factory=store_factory)
+    except KbNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except (EmbeddingError, ing.IngestError) as exc:
+        raise HTTPException(status_code=502, detail=_detail(exc)) from exc
+    return {"ok": True, "reingested": n}

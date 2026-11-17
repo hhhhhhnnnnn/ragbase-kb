@@ -38,7 +38,11 @@ def client(settings):
         with Session(engine) as s:
             yield s
 
+    from app.api.deps import get_embedder
+    from tests.fakes import FakeEmbedder
+
     app = create_app()
     app.dependency_overrides[get_session] = _override
+    app.dependency_overrides[get_embedder] = lambda: FakeEmbedder()
     with TestClient(app) as c:
         yield c

@@ -1,4 +1,5 @@
 import pytest
+from sqlalchemy import select
 
 from app.db.models import KB
 from app.services import kb_service as kbs
@@ -58,3 +59,33 @@ def test_delete_removes_row_and_vector_dir(session, settings):
     assert kbs.get_kb(session, kb.name) is None
     assert not vdir.exists()
     assert kbs.delete_kb(session, kb.name) is False
+
+@pytest.mark.parametrize("bad",["con","CON","nul","aux","com1","lpt2","x"*51])
+def test_create_kb_rejects_reserved_or_overlong(session,bad):
+    with pytest.raises(ValueError):
+        kbs.create_kb(session, name=bad, description="",embed_model="e")
+
+def test_delete_kb_cascades_files_and_chunks(session,settings):
+    from app.db.models import KBChunk , KBFile
+    from sqlalchemy import select
+
+    kb=_mk(session)
+    f=KBFile(kb_id=kb.id,filename="a.md",path="x",status="success",chunk_count=1)
+    session.add(f)
+    session.commit()
+    session.add(KBChunk(file_id=f.id,kb_id=kb.id,chunk_index=0,content="c",meta_json={}))
+    session.commit()
+    assert kbs.delete_kb(session, kb.name) is True
+    assert session.execute(select(KBFile)).scalar_one_or_none() is None
+    assert session.execute(select(KBChunk)).scalar_one_or_none() is None
+
+def test_kb_file_error_msg_column(session):
+    from app.db.models import KBFile
+
+    session.add(KB(name="k1",description="k1",embed_model="e"))
+    session.commit()
+    session.add(KBFile(kb_id=1,filename="a",path="p",status="failed",chunk_count=0,error_msg="boom"))
+    session.commit()
+
+    got=session.execute(select(KBFile)).scalar_one()
+    assert got.error_msg == "boom"

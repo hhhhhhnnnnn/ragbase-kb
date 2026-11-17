@@ -29,6 +29,8 @@ class KBFile(Base):
     status: Mapped[str] = mapped_column(String(20), default="pending")
     chunk_count: Mapped[int] = mapped_column(default=0)
     create_time: Mapped[datetime] = mapped_column(DateTime, default=func.now())
+    error_msg: Mapped[str | None] =mapped_column(Text,nullable=True)
+
 
 
 class KBChunk(Base):
