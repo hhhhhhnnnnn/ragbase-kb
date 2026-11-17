@@ -525,13 +525,17 @@ def test_add_search_roundtrip(tmp_path):
     store.add([(1, [0.0, 0.0]), (2, [1.0, 1.0]), (3, [5.0, 5.0])])
     assert store.dim == 2
     hits = store.search([1.0, 1.0], top_k=2)
-    assert hits[0][0] == 2 and hits[0][1] == pytest_approx_zero(hits[0][1])
-    assert [i for i, _ in store.search([1.0, 1.0], top_k=3)] == [2, 1]
+    assert hits[0][0] == 2 and hits[0][1] == pytest.approx(0.0)
+    assert [i for i, _ in store.search([1.0, 1.0], top_k=3)] == [2, 1, 3]
 
 
-def pytest_approx_zero(v):
-    assert -1e-6 <= v <= 1e-6
-    return v
+def test_save_and_reload(tmp_path):
+    store = FaissVectorStore(tmp_path / "vs")
+    store.add([(1, [0.0, 0.0]), (2, [1.0, 1.0])])
+    store.save()
+    reloaded = FaissVectorStore(tmp_path / "vs")
+    assert reloaded.dim == 2
+    assert reloaded.search([1.0, 1.0], top_k=1)[0][0] == 2
 
 
 def test_save_and_reload(tmp_path):
