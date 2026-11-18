@@ -116,8 +116,9 @@ def test_stream_converts_messages_and_yields_deltas():
 
 
 def test_llm_failure_wrapped():
+    # stream 是生成器：异常在迭代时才抛出，必须消费它
     with pytest.raises(ChatError, match="llm down"):
-        _client(StubLC(error=True)).stream([{"role": "user", "content": "x"}])
+        list(_client(StubLC(error=True)).stream([{"role": "user", "content": "x"}]))
 
 
 def test_empty_tokens_yields_nothing():
