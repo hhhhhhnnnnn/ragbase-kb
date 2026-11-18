@@ -6,7 +6,7 @@
 
 **Architecture:** 新增 `app/llm.py`（httpx 手写 SSE 对话客户端，与 M2 embedder 同构、同一 MockTransport 测试模式）、`app/rag/prompts.py`（RAG 提示模板）、`app/services/retrieval_service.py`（检索+回表）、`app/services/conversation_service.py`（会话 CRUD）、`app/services/chat_service.py`（编排：检索→拼提示→流式→落库）；新增 `app/api/conversations.py` 与 `app/api/chat.py` 两组路由。LLM/store/embedder 全部参数注入，测试用 FakeChat/FakeEmbedder + 真实 FAISS(tmp)。
 
-**Tech Stack:** 无新增依赖——httpx（流式 SSE 解析手写约 30 行）、sse-starlette（M1 已装，`EventSourceResponse` 原生支持同步生成器）。**LangChain 0.3.x 推迟引入**（偏离 spec Tech Stack 的钉定，见 Approaches；M4 出现 function-calling 流式解析需求时复审）。
+**Tech Stack:** 新增 `langchain>=0.3` 与 `langchain-openai>=0.2`（恢复 spec Tech Stack 钉定——见 Approaches 修订记录）；httpx / sse-starlette 沿用。LLM 客户端为 langchain-openai 之上的**薄包装**（`app/llm.py`），框架细节锁死在包装层内，可整体替换。
 
 **Spec:** `docs/specs/2026-11-12-rag-agent-mcp-base-design.md`（实现其里程碑 3；§7 检索问答流程、§10-6 无命中行为为本计划的直接依据）
 
@@ -24,7 +24,7 @@
 - **新配置字段（config.yaml 平铺七项）**：`llm_base_url`（默认 `https://llm.example.com/v1`）、`llm_api_key`（空）、`llm_model`（空——**未配置时 chat 返回 503**）、`llm_temperature`（0.3）、`llm_max_tokens`（2048）、`chat_top_k`（5）、`chat_score_threshold`（None，yaml 写 `null`——None 表示不过滤）
 - **score 阈值语义沿用 M2**：L2 距离，`distance <= score_threshold` 保留；参数 `is not None` 判断
 - **落库规则**：chat 开始即落 user 消息（commit）；流正常结束落 assistant 消息（content=完整回答、refs_json=refs 列表）；流中 LLM 失败时落**已生成的部分回答**（空则不落）；`tool_calls_json` M3 恒为 NULL
-- **LLM 流式协议**：POST `{base_url.rstrip('/')}/chat/completions`，`stream: true`，响应为 SSE 文本流；解析 `data: {json}` 行取 `choices[0].delta.content`，`data: [DONE]` 终止；非 2xx / 网络错误 / 形状异常 → `ChatError`（与 M2 EmbeddingError 同构）
+- **LLM 走 langchain-openai**：`app/llm.py` 薄包装暴露 `stream(messages: list[dict]) -> Iterator[str]`（messages 为 `{"role","content"}` 字典；`system` → `SystemMessage`，其余 → `HumanMessage`）；任何底层异常 → `ChatError`（语义同 M2 的 EmbeddingError）。新增依赖：`langchain>=0.3`、`langchain-openai>=0.2`
 - **生成器同步、端点异步桥接**：service 产出同步生成器，端点交给 `EventSourceResponse`（sse-starlette 内置线程池桥接）
 - **M3 范围外**：多轮历史注入 prompt、function calling / 工具调用（M4）、async 改造、流式断点续传、多模型路由
 
@@ -32,7 +32,7 @@
 
 | 决策点 | 备选 | 选定 | 理由 |
 |---|---|---|---|
-| LLM 客户端 | a. langchain-openai ChatOpenAI；b. httpx 手写 SSE | **b** | 与 embedder 同构：MockTransport 全程可测、零新增依赖；langchain 的核心价值（function-calling 流解析）在 M4 才出现，届时复审引入 |
+| LLM 客户端 | a. langchain-openai ChatOpenAI；b. httpx 手写 SSE | **a**（2026-11-18 修订：初判 b 已推翻） | 初判"可测性"论据不成立——openai SDK 支持 `http_client` 注入，MockTransport 照样可用，可测性打平。改判依据：① M4 function-calling 的流式 tool_calls 拼装（按 index 跨块合并）手写成本高且易错，langchain 现成；② 真实 OpenAI 兼容端点存在私有扩展（如 DeepSeek 系 `reasoning_content`），langchain 的解析健壮性是实战积累；③ 与 spec Tech Stack 钉定一致。`app/llm.py` 薄包装隔离框架，可整体替换 |
 | SSE 生成器 | a. 端点内 async 生成器；b. service 同步生成器 + EventSourceResponse 桥接 | **b** | service 保持纯同步可测；sse-starlette 原生支持同步可迭代对象 |
 | prompt 模板存放 | a. config.yaml；b. 模块常量 | **b**（`app/rag/prompts.py`） | 模板含换行结构，yaml 转义反人类；改模板=改代码，符合“配置只放会变的事实”原则 |
 
@@ -46,7 +46,7 @@
 
 ---
 
-### Task 1: 配置扩展 + LLM 流式客户端
+### Task 1: 配置扩展 + LLM 客户端（langchain 薄包装）
 
 **Files:**
 - Modify: `app/core/config.py` + `config.yaml`（七个新字段）、`pyproject.toml`（无新依赖，确认 httpx/sse-starlette 已列）
@@ -54,7 +54,7 @@
 - Test: `tests/test_llm.py`、`tests/test_config.py`（追加）
 
 **Interfaces:**
-- Produces: `ChatError(Exception)`；`class OpenAIChatClient`，`__init__(base_url, api_key, model, temperature=0.3, max_tokens=2048, transport=None)`；`stream(messages: list[dict]) -> Iterator[str]`——messages 元素为 `{"role": "...", "content": "..."}`，POST `{base_url.rstrip('/')}/chat/completions`（body 加 `"stream": true`），解析 SSE `data:` 行取 `choices[0].delta.content`（None 跳过），`data: [DONE]` 终止；非 2xx / `httpx.HTTPError` / 形状异常 → `ChatError`（消息含状态码或原因）
+- Produces: `ChatError(Exception)`；`class OpenAIChatClient`，`__init__(base_url, api_key, model, temperature=0.3, max_tokens=2048, lc_client=None)`——内部构建 `ChatOpenAI(model=model, temperature=..., max_tokens=..., api_key=api_key, base_url=base_url, streaming=True)`；`lc_client` 参数用于测试注入（鸭子类型：有 `.stream(消息列表)` 的对象即可）；`stream(messages: list[dict]) -> Iterator[str]`——dict 转换为 LC 消息（`system` → `SystemMessage`，其余 → `HumanMessage`），逐 chunk 取 `str(chunk)`（非空才 yield）；内部任何异常 → `ChatError(...) from exc`
 - Produces（Settings 七字段）：`llm_base_url: str = "https://llm.example.com/v1"`、`llm_api_key: str = ""`、`llm_model: str = ""`、`llm_temperature: float = 0.3`、`llm_max_tokens: int = 2048`、`chat_top_k: int = 5`、`chat_score_threshold: float | None = None`
 
 - [ ] **Step 1: Write the failing tests**
@@ -75,68 +75,52 @@ def test_m3_config_defaults(tmp_path, monkeypatch):
 `tests/test_llm.py`（新建）：
 
 ```python
-import httpx
 import pytest
 
 from app.llm import ChatError, OpenAIChatClient
 
-_SSE = (
-    b'data: {"choices":[{"delta":{"content":"\\u4f60"}}]}\n\n'
-    b'data: {"choices":[{"delta":{"content":"\\u597d"}}]}\n\n'
-    b"data: [DONE]\n\n"
-)
+
+class StubLC:
+    """langchain 客户端的测试替身：有 .stream(消息列表) 即鸭子兼容。"""
+
+    def __init__(self, tokens=("你", "好"), error=False):
+        self.tokens = list(tokens)
+        self.error = error
+        self.captured = []
+
+    def stream(self, messages):
+        self.captured.append(list(messages))
+        if self.error:
+            raise RuntimeError("llm down")
+        for t in self.tokens:
+            yield t
 
 
-def _client(handler, **kw):
-    return OpenAIChatClient(
-        base_url="http://t/v1", api_key="sk-test", model="glm-x",
-        temperature=0.3, max_tokens=128, transport=httpx.MockTransport(handler), **kw,
-    )
+def _client(lc):
+    return OpenAIChatClient(base_url="http://t/v1", api_key="sk-test", model="glm-x",
+                            lc_client=lc)
 
 
-def test_stream_yields_deltas_in_order():
-    seen = []
-
-    def handler(req: httpx.Request) -> httpx.Response:
-        body = json.loads(req.content)
-        seen.append(body)
-        assert req.headers["authorization"] == "Bearer sk-test"
-        assert req.url.path == "/v1/chat/completions"
-        assert body["stream"] is True and body["model"] == "glm-x"
-        assert body["messages"][-1] == {"role": "user", "content": "问"}
-        return httpx.Response(200, content=iter([_SSE]))
-
-    out = list(_client(handler).stream([
-        {"role": "system", "content": "sys"}, {"role": "user", "content": "问"},
+def test_stream_converts_messages_and_yields_deltas():
+    lc = StubLC(tokens=("你", "好"))
+    out = list(_client(lc).stream([
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "问"},
     ]))
     assert out == ["你", "好"]
-    assert seen[0]["temperature"] == 0.3 and seen[0]["max_tokens"] == 128
+    msgs = lc.captured[0]
+    assert msgs[0].content == "sys"   # system → SystemMessage
+    assert msgs[1].content == "问"    # user → HumanMessage
 
 
-def test_http_error_wrapped():
-    def handler(req: httpx.Request) -> httpx.Response:
-        return httpx.Response(401, json={"error": "bad key"})
-
-    with pytest.raises(ChatError, match="401"):
-        _client(handler).stream([{"role": "user", "content": "x"}])
+def test_llm_failure_wrapped():
+    with pytest.raises(ChatError, match="llm down"):
+        _client(StubLC(error=True)).stream([{"role": "user", "content": "x"}])
 
 
-def test_network_error_wrapped():
-    def handler(req: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("down")
-
-    with pytest.raises(ChatError):
-        _client(handler).stream([{"role": "user", "content": "x"}])
-
-
-def test_malformed_sse_line_skipped():
-    sse = b"data: not-json\n\ndata: {\"choices\":[{\"delta\":{}}]}\n\ndata: [DONE]\n\n"
-    def handler(req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, content=iter([sse]))
-    assert list(_client(handler).stream([{"role": "user", "content": "x"}])) == []
+def test_empty_tokens_yields_nothing():
+    assert list(_client(StubLC(tokens=[])).stream([{"role": "user", "content": "x"}])) == []
 ```
-
-（文件头 `import json`。）
 
 - [ ] **Step 2: Run tests to verify they fail**
 
@@ -146,7 +130,8 @@ Expected: FAIL（`ModuleNotFoundError: app.llm`；配置字段 AttributeError）
 - [ ] **Step 3: Implement**
 
 - `config.py`/`config.yaml`：七字段按 Global Constraints 落全（`chat_score_threshold` 用 `float | None = None`，yaml 模板写 `null` 并注释语义）
-- `app/llm.py`：按 Interfaces 实现。解析要点：`resp.iter_lines()` 逐行、`line.startswith("data: ")` 剥前缀；`"[DONE]"` 终止；`json.loads` 失败的行**跳过不抛**（容错，见 `test_malformed_sse_line_skipped`）；`delta.get("content")` 为 None 跳过。URL 用 `base_url.rstrip("/") + "/chat/completions"` 显式拼接（M2 已钉的同款坑）
+- `pyproject.toml`：dependencies 追加 `langchain>=0.3`、`langchain-openai>=0.2`，并 `pip install -e ".[dev]"` 同步
+- `app/llm.py`：按 Interfaces 实现。要点：dict → LC 消息转换（`system` → `SystemMessage`，其余 → `HumanMessage`）；流循环取 `str(chunk)` 为增量（非空才 yield）；整个循环包 try/except，任何异常 `raise ChatError(...) from exc`；`lc_client` 为 None 时构建真 `ChatOpenAI`，否则用注入替身
 
 - [ ] **Step 4: Run tests to verify they pass**
 
@@ -157,7 +142,7 @@ Expected: PASS（新旧用例全绿）
 
 ```bash
 git add app/ tests/ config.yaml
-git commit -m "feat(llm): streaming openai-compatible chat client and m3 config"
+git commit -m "feat(llm): langchain-backed streaming chat client and m3 config"
 ```
 
 ---
