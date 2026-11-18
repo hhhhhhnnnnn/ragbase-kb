@@ -10,6 +10,8 @@
 
 **Spec:** `docs/specs/2026-11-12-rag-agent-mcp-base-design.md`（实现其里程碑 3；§7 检索问答流程、§10-6 无命中行为为本计划的直接依据）
 
+**执行模式：** M2 模式——开发者实现应用代码（`app/`），助手负责全部测试（`tests/`）、评审与修复。
+
 ## Global Constraints
 
 - 沿用 M1/M2 全部约束（Python ≥3.10,<3.13；pathlib；时间列 `*_time`；`python -m pytest` 从仓库根运行；异常→状态码约定 404/422/502）
@@ -342,7 +344,7 @@ git commit -m "feat(api): conversation CRUD with message cascade"
 - Produces:
   - `app/rag/prompts.py`：`RAG_SYSTEM_PROMPT = "你是知识库问答助手。请仅依据下方资料回答用户问题，并在引用处标注资料编号，如 [1]。\n\n{refs_block}"`；`NO_HIT_SYSTEM_PROMPT = "知识库未命中任何资料。请基于通识回答，并明确说明本次回答未引用知识库资料。"`；`build_refs_block(hits: list[RetrievedChunk]) -> str`——`"\n\n".join(f"[{i}] {filename}｜{title or '未命名片段'}\n{content}")`（i 从 1 起）
   - `chat_service.stream_chat(session, conversation: Conversation, query: str, *, embedder, store_factory, llm, top_k=None, score_threshold=None) -> Iterator[dict]`——同步生成器，事件 dict 形如 `{"type": "refs", "refs": [...]}` / `{"type": "no_hit"}` / `{"type": "delta", "text": ...}` / `{"type": "error", "detail": ...}` / `{"type": "done", "message_id": int | None}`
-  - 流程：`conversation.kb_id` 为 None 或检索零命中 → `no_hit` 事件 + `NO_HIT_SYSTEM_PROMPT` + 空 refs；否则 `refs` 事件 + `RAG_SYSTEM_PROMPT.format(refs_block=...)`；user 消息即时落库；`llm.stream([system, user])` 逐 token yield delta 并累积；**正常结束**落 assistant 行（content=累积全文、refs_json=refs 列表）并 yield done；**流中 ChatError** → yield error 事件 → 若部分回答非空则照常落 assistant（refs_json 照存）→ return（流正常关闭）；**GeneratorExit（客户端断连）** → `finally` 落库部分回答（Review Focus #1），不再 yield
+  - 流程：`kb_id` 为 None、**对应库已被删除**（`session.get(KB, kb_id)` 返回 None）或检索零命中 → `no_hit` 事件 + `NO_HIT_SYSTEM_PROMPT` + 空 refs；否则 `refs` 事件 + `RAG_SYSTEM_PROMPT.format(refs_block=...)`；user 消息即时落库；`llm.stream([system, user])` 逐 token yield delta 并累积；**正常结束**落 assistant 行（content=累积全文、refs_json=refs 列表）并 yield done；**流中 ChatError** → yield error 事件 → **随后照常走落库与 done**（部分回答非空则落 assistant、为空则 done.message_id=null——测试钉定 error/delta/done 三者同时存在）→ return（流正常关闭）；**GeneratorExit（客户端断连）** → `finally` 落库部分回答（Review Focus #1），不再 yield
   - `done.message_id`：assistant 行 id；空回答不落行 → None（Review Focus #4）
 
 - [ ] **Step 1: Write the failing tests**
