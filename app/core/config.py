@@ -74,6 +74,15 @@ class Settings(BaseSettings):
     max_file_mb: int = 20
     """单文件上传体积上限（MB），超出返回 413。"""
 
+    # ——llm 配置信息——
+    llm_base_url: str = "https://llm.example.com/v1"
+    llm_api_key: str = ""
+    llm_model: str = ""
+    llm_temperature: float = 0.3
+    llm_max_tokens: int = 2048
+    chat_top_k: int = 5
+    chat_score_threshold: float | None = None
+
     @property
     def data_dir(self) -> Path:
         return self.root / "data"

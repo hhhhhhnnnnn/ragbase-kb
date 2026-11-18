@@ -92,12 +92,11 @@ def test_m2_config_defaults(tmp_path, monkeypatch):
     assert s.title_enhance is True and s.max_file_mb == 20
 
 
-def test_m2_config_defaults(tmp_path,monkeypatch):
-    monkeypatch.setenv("RAGBASE_ROOT",str(tmp_path))
+def test_m3_config_defaults(tmp_path, monkeypatch):
+    monkeypatch.setenv("RAGBASE_ROOT", str(tmp_path))
     get_settings.cache_clear()
-    s=get_settings()
-    assert s.embedding_base_url == "https://embed.example.com/v1"
-    assert s.embedding_api_key == "" and s.embedding_model == "bge-large-zh-v1.5"
-    assert s.embedding_batch_size == 16 and s.embedding_timeout == 60
-    assert s.chunk_size == 750 and s.chunk_overlap == 150
-    assert s.title_enhance is True and s.max_file_mb == 20
+    s = get_settings()
+    assert s.llm_base_url == "https://llm.example.com/v1"
+    assert s.llm_api_key == "" and s.llm_model == ""
+    assert s.llm_temperature == 0.3 and s.llm_max_tokens == 2048
+    assert s.chat_top_k == 5 and s.chat_score_threshold is None

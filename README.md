@@ -2,11 +2,12 @@
 
 精简的 RAG + Agent + MCP 基座服务：以「后续产品底座」为定位，参照 Langchain-Chatchat 的架构经验从零搭建，只保留三条核心能力线（RAG 知识库问答、Agent 工具调用、MCP 外部工具生态）。
 
-当前已完成 **M1**（骨架 + 配置/日志 + 数据库 + 知识库 CRUD）与 **M2**（文档摄取流水线：上传 → 解析 → 分割 → 向量化 → 状态管理）。后续里程碑：检索问答（M3）→ Agent（M4）→ MCP（M5）→ 前端（M6）。
+当前已完成 **M1**（骨架 + 配置/日志 + 数据库 + 知识库 CRUD）、**M2**（文档摄取流水线）与 **M3**（检索问答：SSE 流式 + 引用溯源 + 会话历史）。后续里程碑：Agent（M4）→ MCP（M5）→ 前端（M6）。
 
 - 设计文档：[docs/specs/2026-11-12-rag-agent-mcp-base-design.md](docs/specs/2026-11-12-rag-agent-mcp-base-design.md)
 - M1 实施计划：[docs/plans/2026-11-13-ragbase-m1-skeleton.md](docs/plans/2026-11-13-ragbase-m1-skeleton.md)
 - M2 实施计划：[docs/plans/2026-11-16-ragbase-m2-ingestion.md](docs/plans/2026-11-16-ragbase-m2-ingestion.md)
+- M3 实施计划：[docs/plans/2026-11-18-ragbase-m3-retrieval-chat.md](docs/plans/2026-11-18-ragbase-m3-retrieval-chat.md)
 
 ## 安装
 
@@ -85,6 +86,35 @@ Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8900/api/v1/kb/samples/fil
 其余接口：`GET /api/v1/kb/{name}/files`（文件列表）、`DELETE /api/v1/kb/{name}/files/{file_id}`（级联清理向量与上传原件）、`POST /api/v1/kb/{name}/files/{file_id}/reingest`（可选 body：`{"chunk_size": 500, "chunk_overlap": 100}`）、`POST /api/v1/kb/{name}/rebuild`（全库重嵌，**更新 kb.embed_model**——这是更换 Embedding 模型的唯一途径）。
 
 状态码：不支持格式 415、空文件/非法参数 422、体积超限 413、库/文件不存在 404、Embedding 上游失败 502（detail 含原因）。文件状态机：`pending → running → success / failed`（失败原因见 `error_msg`，可 reingest 重试）。
+
+## 对话问答（M3）
+
+会话管理（`kb_name` 不传 = 闲聊会话，不挂知识库）：
+
+```bash
+curl -X POST http://127.0.0.1:8900/api/v1/conversations -H "Content-Type: application/json" -d '{"kb_name": "samples", "title": "问答"}'
+curl http://127.0.0.1:8900/api/v1/conversations
+curl http://127.0.0.1:8900/api/v1/conversations/{cid}/messages
+curl -X DELETE http://127.0.0.1:8900/api/v1/conversations/{cid}
+```
+
+流式问答（SSE）：
+
+```bash
+curl.exe -N -X POST http://127.0.0.1:8900/api/v1/chat -H "Content-Type: application/json" -d "{\"conversation_id\": 1, \"query\": \"部署步骤是什么？\"}"
+```
+
+SSE 事件契约（按出现顺序）：
+
+| 事件 | data 形状 | 说明 |
+|---|---|---|
+| `refs` | `{"refs": [{"chunk_id", "file_id", "filename", "title", "score"}, ...]}` | 检索命中时最先下发，供前端展示引用 |
+| `no_hit` | `{}` | 检索零命中/闲聊会话时取代 refs；随后仍正常生成通识回答 |
+| `delta` | `{"text": "<增量文本>"}` | LLM 增量输出，可多帧 |
+| `error` | `{"detail": "..."}` | LLM 流中失败；已生成的部分回答已落库 |
+| `done` | `{"message_id": id 或 null}` | 恒为最后一帧；assistant 消息落库后的主键 |
+
+说明：M3 每轮独立检索（prompt 不注入多轮历史）；`llm_model` 未配置时 chat 返回 503；PowerShell 消费 SSE 用 `curl.exe -N`（`-N` 关闭缓冲，实时看帧）。
 
 ## 测试
 

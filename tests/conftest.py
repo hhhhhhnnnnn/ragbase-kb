@@ -2,7 +2,6 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
-from sqlalchemy.pool import StaticPool
 
 from app.core.config import get_settings
 from app.db.base import Base, get_session
@@ -26,23 +25,15 @@ def session(settings):
 
 
 @pytest.fixture()
-def client(settings):
-    engine = create_engine(
-        f"sqlite:///{settings.root}/api.db",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    Base.metadata.create_all(engine)
-
-    def _override():
-        with Session(engine) as s:
-            yield s
-
-    from app.api.deps import get_embedder
-    from tests.fakes import FakeEmbedder
+def client(session):
+    """API 测试客户端：与 session fixture 共用同一个 Session，
+    保证测试内直插的行对路由可见（同一事务视图）。"""
+    from app.api.deps import get_embedder, get_llm
+    from tests.fakes import FakeChat, FakeEmbedder
 
     app = create_app()
-    app.dependency_overrides[get_session] = _override
+    app.dependency_overrides[get_session] = lambda: session
     app.dependency_overrides[get_embedder] = lambda: FakeEmbedder()
+    app.dependency_overrides[get_llm] = lambda: FakeChat()
     with TestClient(app) as c:
         yield c

@@ -1,0 +1,38 @@
+"""SSE 流式问答端点。"""
+import json
+
+from fastapi import APIRouter, Depends, HTTPException
+from sse_starlette import EventSourceResponse
+
+from app.api.deps import get_embedder, get_llm, get_store_factory
+from app.api.schemas import ChatIn
+from app.db.base import get_session
+from app.services import chat_service, conversation_service
+
+chat_router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
+
+
+@chat_router.post("")
+def chat(
+    body: ChatIn,
+    session=Depends(get_session),
+    embedder=Depends(get_embedder),
+    store_factory=Depends(get_store_factory),
+    llm=Depends(get_llm),
+):
+    conv = conversation_service.get_conversation(session, body.conversation_id)
+    if conv is None:
+        # Review Focus #5：必须在开流之前拒绝——一旦 return EventSourceResponse，
+        # 状态码锁死 200，之后一切错误只能在流内发 error 事件，回不了头
+        raise HTTPException(status_code=404, detail=f"会话不存在: {body.conversation_id}")
+
+    def gen():
+        for e in chat_service.stream_chat(
+            session, conv, body.query,
+            embedder=embedder, store_factory=store_factory, llm=llm,
+            top_k=body.top_k, score_threshold=body.score_threshold,
+        ):
+            payload = {k: v for k, v in e.items() if k != "type"}
+            yield {"event": e["type"], "data": json.dumps(payload, ensure_ascii=False)}
+
+    return EventSourceResponse(gen(), media_type="text/event-stream")

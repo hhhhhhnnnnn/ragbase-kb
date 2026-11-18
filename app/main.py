@@ -7,6 +7,8 @@ import uvicorn
 from fastapi import FastAPI
 
 from app import __version__
+from app.api.chat import chat_router
+from app.api.conversations import conversations_router
 from app.api.files import files_router
 from app.api.kb import kb_router
 from app.db.base import init_db
@@ -27,6 +29,8 @@ def create_app() -> FastAPI:
 
     app_.include_router(kb_router)
     app_.include_router(files_router)
+    app_.include_router(conversations_router)
+    app_.include_router(chat_router)
     return app_
 
 

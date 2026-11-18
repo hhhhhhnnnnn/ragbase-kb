@@ -44,3 +44,38 @@ class ReingestIn(BaseModel):
     model_config = ConfigDict(extra="forbid")   # 传 embed_model 等额外字段 → 422
     chunk_size: int | None = None
     chunk_overlap: int | None = None
+
+
+# ── M3 会话与消息 ──────────────────────────────────────────
+
+
+class ConversationCreate(BaseModel):
+    kb_name: str | None = None   # None = 闲聊会话（不挂知识库）；给名字则必须已存在，否则 404
+    title: str = ""
+
+
+class ConversationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    kb_id: int | None
+    create_time: datetime
+
+
+class MessageOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    conversation_id: int
+    role: str
+    content: str
+    refs_json: list | None    # assistant 行的引用溯源；user 行为 null
+    create_time: datetime
+    # 注意：没有 tool_calls_json —— M3 恒空，M4 工具调用落地后再暴露
+
+class ChatIn(BaseModel):
+    conversation_id: int
+    query: str = Field(min_length=1)          # 空问题直接 422
+    top_k: int | None = None                  # 可选覆盖 settings.chat_top_k
+    score_threshold: float | None = None      # 可选覆盖；注意别用 or 判断（0.0 合法）
