@@ -215,9 +215,11 @@ def test_search_threshold_zero(session, settings):
 
 
 def test_search_no_hit_returns_empty(session, settings):
-    kb, _ = _seed(session, settings)
+    # 未摄取的库 → 空索引（index None）→ 检索返回空
+    kbs.create_kb(session, name="empty", description="d", embed_model="e")
+    kb = kbs.get_kb(session, "empty")
     hits = ret.search(session, kb, "任何查询", embedder=FakeEmbedder(),
-                      store=make_store(settings)("samples"))  # 未摄取 → 空索引
+                      store=make_store(settings)("empty"))
     assert hits == []
 ```
 
