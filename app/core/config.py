@@ -83,6 +83,12 @@ class Settings(BaseSettings):
     chat_top_k: int = 5
     chat_score_threshold: float | None = None
 
+    # ——tool配置参数——
+    search_provider: str = "tavily"
+    search_api_key: str = ""
+    agent_max_rounds: int = 8
+
+
     @property
     def data_dir(self) -> Path:
         return self.root / "data"

@@ -57,3 +57,10 @@ def search(
             score=score,
         ))
     return out
+
+
+def to_refs(hits: list[RetrievedChunk]) -> list[dict]:
+    """hits → refs 落库结构（chat_service 与 agent_service 共用一份定义）。"""
+    return [{"chunk_id": h.chunk_id, "file_id": h.file_id,
+             "filename": h.filename, "title": h.meta.get("title"),
+             "score": h.score} for h in hits]

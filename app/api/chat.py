@@ -7,7 +7,7 @@ from sse_starlette import EventSourceResponse
 from app.api.deps import get_embedder, get_llm, get_store_factory
 from app.api.schemas import ChatIn
 from app.db.base import get_session
-from app.services import chat_service, conversation_service
+from app.services import agent_service, chat_service, conversation_service
 
 chat_router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
 
@@ -27,11 +27,20 @@ def chat(
         raise HTTPException(status_code=404, detail=f"会话不存在: {body.conversation_id}")
 
     def gen():
-        for e in chat_service.stream_chat(
-            session, conv, body.query,
-            embedder=embedder, store_factory=store_factory, llm=llm,
-            top_k=body.top_k, score_threshold=body.score_threshold,
-        ):
+        # 签名差异：stream_chat 无 mode 参数——分支调用，SSE 帧转换保持不变
+        if body.mode == "rag":
+            events = chat_service.stream_chat(
+                session, conv, body.query,
+                embedder=embedder, store_factory=store_factory, llm=llm,
+                top_k=body.top_k, score_threshold=body.score_threshold,
+            )
+        else:
+            events = agent_service.stream_agent_events(
+                session, conv, body.query, mode=body.mode,
+                embedder=embedder, store_factory=store_factory, llm=llm,
+                top_k=body.top_k, score_threshold=body.score_threshold,
+            )
+        for e in events:
             payload = {k: v for k, v in e.items() if k != "type"}
             yield {"event": e["type"], "data": json.dumps(payload, ensure_ascii=False)}
 

@@ -41,9 +41,7 @@ def stream_chat(
                              else s.chat_score_threshold),
         )
         if hits:
-            refs = [{"chunk_id": h.chunk_id, "file_id": h.file_id,
-                     "filename": h.filename, "title": h.meta.get("title"),
-                     "score": h.score} for h in hits]
+            refs = retrieval_service.to_refs(hits)
 
     saved = False
     answer = ""
