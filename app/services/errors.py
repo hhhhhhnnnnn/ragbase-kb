@@ -10,3 +10,6 @@ class KbNotFoundError(Exception):
 
 class IngestError(Exception):
     "向量初始化失败"
+
+class McpExistsError(Exception):
+    """MCP 连接重名。"""

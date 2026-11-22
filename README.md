@@ -2,12 +2,14 @@
 
 精简的 RAG + Agent + MCP 基座服务：以「后续产品底座」为定位，参照 Langchain-Chatchat 的架构经验从零搭建，只保留三条核心能力线（RAG 知识库问答、Agent 工具调用、MCP 外部工具生态）。
 
-当前已完成 **M1**（骨架 + 配置/日志 + 数据库 + 知识库 CRUD）、**M2**（文档摄取流水线）与 **M3**（检索问答：SSE 流式 + 引用溯源 + 会话历史）。后续里程碑：Agent（M4）→ MCP（M5）→ 前端（M6）。
+当前已完成 **M1**（骨架 + 配置/日志 + 数据库 + 知识库 CRUD）、**M2**（文档摄取流水线）、**M3**（检索问答：SSE 流式 + 引用溯源 + 会话历史）、**M4**（Agent：三模式 + tool_registry + 内置工具 + 工具事件流）与 **M5**（MCP：连接管理 CRUD + 三种传输 client + 工具合流）。后续里程碑：前端（M6）。
 
 - 设计文档：[docs/specs/2026-11-12-rag-agent-mcp-base-design.md](docs/specs/2026-11-12-rag-agent-mcp-base-design.md)
 - M1 实施计划：[docs/plans/2026-11-13-ragbase-m1-skeleton.md](docs/plans/2026-11-13-ragbase-m1-skeleton.md)
 - M2 实施计划：[docs/plans/2026-11-16-ragbase-m2-ingestion.md](docs/plans/2026-11-16-ragbase-m2-ingestion.md)
 - M3 实施计划：[docs/plans/2026-11-18-ragbase-m3-retrieval-chat.md](docs/plans/2026-11-18-ragbase-m3-retrieval-chat.md)
+- M4 实施计划：[docs/plans/2026-11-19-ragbase-m4-agent.md](docs/plans/2026-11-19-ragbase-m4-agent.md)
+- M5 实施计划：[docs/plans/2026-11-20-ragbase-m5-mcp.md](docs/plans/2026-11-20-ragbase-m5-mcp.md)
 
 ## 安装
 
@@ -40,6 +42,16 @@ pip install -e ".[dev]"
 | `chunk_overlap` | `150` | 相邻块重叠字符数（必须小于 chunk_size） |
 | `title_enhance` | `true` | Markdown 摄取时把所在标题前置到每块 |
 | `max_file_mb` | `20` | 单文件上传体积上限（MB），超出返回 413 |
+| `llm_base_url` | `https://llm.example.com/v1` | OpenAI 兼容 LLM API 地址（M3） |
+| `llm_api_key` | 空 | LLM API 密钥；生产建议走 `RAGBASE_LLM_API_KEY` |
+| `llm_model` | 空 | 模型名；**为空时 chat 端点返回 503** |
+| `llm_temperature` | `0.3` | 采样温度 |
+| `llm_max_tokens` | `2048` | 单次生成 token 上限 |
+| `chat_top_k` | `5` | 检索返回条数默认值 |
+| `chat_score_threshold` | 空 | 命中分数阈值；空 = 不过滤 |
+| `search_provider` | `tavily` | 联网搜索后端（可插拔，M4） |
+| `search_api_key` | 空 | 搜索 API key；为空时 web_search 返回「未配置」文本，不报错 |
+| `agent_max_rounds` | `8` | Agent 工具循环最大轮数，耗尽后强制总结（M4） |
 
 > 开发期 schema 变更不做迁移：升级代码后删除 `data/ragbase.db`，启动时自动重建。
 
@@ -111,10 +123,63 @@ SSE 事件契约（按出现顺序）：
 | `refs` | `{"refs": [{"chunk_id", "file_id", "filename", "title", "score"}, ...]}` | 检索命中时最先下发，供前端展示引用 |
 | `no_hit` | `{}` | 检索零命中/闲聊会话时取代 refs；随后仍正常生成通识回答 |
 | `delta` | `{"text": "<增量文本>"}` | LLM 增量输出，可多帧 |
+| `tool_call` | `{"name": "...", "args": {...}}` | **M4**：Agent 决定调用某工具（仅 agent / agent_with_kb 模式） |
+| `tool_result` | `{"name": "...", "result": "..."}` | **M4**：工具执行结果（截断 500 字符）；失败也以文本返回，不打断流程 |
+| `mcp_warning` | `{"server": "...", "detail": "..."}` | **M5**：某 enabled MCP server 连接失败被跳过；非致命，其余工具照常 |
 | `error` | `{"detail": "..."}` | LLM 流中失败；已生成的部分回答已落库 |
 | `done` | `{"message_id": id 或 null}` | 恒为最后一帧；assistant 消息落库后的主键 |
 
 说明：M3 每轮独立检索（prompt 不注入多轮历史）；`llm_model` 未配置时 chat 返回 503；PowerShell 消费 SSE 用 `curl.exe -N`（`-N` 关闭缓冲，实时看帧）。
+
+## Agent 工具调用（M4）
+
+chat 端点新增 `mode` 字段（**默认 `agent_with_kb`**——设计「默认即智能」）：
+
+| mode | 行为 |
+|---|---|
+| `rag` | M3 行为：进 LLM 前强制检索并注入引用；无工具，不产生 tool 事件 |
+| `agent` | 纯工具循环，不做检索 |
+| `agent_with_kb` | 检索作为工具 `search_knowledge_base` 由模型自主决定调用（可多轮、可不检索）；引用取**最后一次**检索落库 `refs_json` |
+
+内置工具（自动注册进 agent / agent_with_kb 模式）：
+
+| 工具 | 说明 |
+|---|---|
+| `get_current_time` | 当前本地时间 |
+| `calculator` | ast 白名单安全算术（拒绝函数调用 / 属性访问注入） |
+| `web_search` | 联网搜索（Tavily 后端，可插拔）；`search_api_key` 为空时返回「未配置」文本 |
+
+```bash
+curl.exe -N -X POST http://127.0.0.1:8900/api/v1/chat -H "Content-Type: application/json" -d "{\"conversation_id\": 1, \"query\": \"算一下 (2+3)*4\", \"mode\": \"agent\"}"
+```
+
+行为约定：工具循环最多 `agent_max_rounds` 轮，耗尽后追加「直接总结」系统提示收尾一轮；工具失败以文本进入 `tool_result`（模型可见，流程不断）；工具调用序列落库 assistant 行 `tool_calls_json`（messages API 已暴露该字段）；`done` 仍恒为末帧。
+
+## MCP 工具生态（M5）
+
+连接配置 CRUD（常驻 DB；`transport` 支持 `stdio` / `sse` / `streamable_http`）：
+
+```bash
+# 登记：stdio 必须给 command；sse / streamable_http 必须给 url
+curl -X POST http://127.0.0.1:8900/api/v1/mcp -H "Content-Type: application/json" -d '{
+  "server_name": "fs",
+  "transport": "stdio",
+  "command": "npx",
+  "args": ["-y", "@modelcontextprotocol/server-filesystem", "D:/docs"],
+  "env": {"NODE_ENV": "production"}
+}'
+
+curl http://127.0.0.1:8900/api/v1/mcp                       # 列表
+curl http://127.0.0.1:8900/api/v1/mcp/1                     # 详情
+curl -X PUT http://127.0.0.1:8900/api/v1/mcp/1 -H "Content-Type: application/json" -d '{"enabled": false}'
+curl -X DELETE http://127.0.0.1:8900/api/v1/mcp/1
+```
+
+规则：重名 409；stdio 缺 `command` / sse|http 缺 `url` → 422；`server_name` / `transport` 建立后不可改（改 = 删除重建，Update 传了即 422）；`server_name` 只允许 `[A-Za-z0-9_-]`——它要拼进工具名，function calling 对名字有字符约束。
+
+工具合流：`agent` / `agent_with_kb` 模式下，对话开始时对每个 `enabled` 的 server 建立连接、`list_tools`、包装为 langchain 工具并入执行循环，命名 `mcp_{server_name}_{tool_name}`（与已有工具撞名则跳过该工具并告警）。**连接是请求级生命周期**：请求开始建立、请求结束（含断连）关闭。某 server 连接失败 → SSE 下发 `mcp_warning`（见上方事件契约表）并跳过，其余照常——不整体失败。
+
+依赖与透传：`mcp>=1.8`（官方 python-sdk）；stdio 传输的 `command` / `args` / `env` / `cwd` **原样透传**（不截断参数、不合并系统环境变量——针对原项目缺陷的反教训）。
 
 ## 测试
 
@@ -128,9 +193,12 @@ python -m pytest -v
 ragbase/
 ├── app/
 │   ├── main.py        # FastAPI 装配、/health
-│   ├── api/           # 路由层（schemas + kb/files 路由 + deps 依赖注入）
-│   ├── services/      # 业务层（kb_service + ingest_service）
-│   ├── rag/           # RAG 四件套：loaders / splitter / embedder / vectorstore
+│   ├── api/           # 路由层（schemas + kb/files/conversations/chat/mcp 路由 + deps）
+│   ├── services/      # 业务层（kb / ingest / retrieval / chat / conversation / agent / mcp）
+│   ├── agent/         # M4：tool_registry + 内置工具（time / calculator / web_search）
+│   ├── mcp/           # M5：LoopRunner（async↔sync 桥）+ 三传输 client + 工具包装
+│   ├── llm.py         # ChatOpenAI 薄包装：stream / stream_with_tools
+│   ├── rag/           # RAG：loaders / splitter / embedder / vectorstore / prompts
 │   ├── db/            # SQLAlchemy models + engine/session
 │   └── core/          # config(yaml) / logger
 ├── config.yaml        # 唯一配置文件

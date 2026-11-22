@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class KbCreate(BaseModel):
@@ -83,3 +83,57 @@ class ChatIn(BaseModel):
     mode: Literal["rag", "agent", "agent_with_kb"] = "agent_with_kb"
     top_k: int | None = None                  # 可选覆盖 settings.chat_top_k
     score_threshold: float | None = None      # 可选覆盖；注意别用 or 判断（0.0 合法）
+
+_TRANSPORTS = Literal["stdio", "sse", "streamable_http"]
+class McpConnectionCreate(BaseModel):
+    server_name: str = Field(pattern=r"^[A-Za-z0-9_-]{1,50}$")   # 名字要进工具名 mcp_{server}_...
+    transport: _TRANSPORTS
+    command: str | None = None
+    args: list[str] | None = None
+    url: str | None = None
+    headers: dict[str, str] | None = None
+    env: dict[str, str] | None = None
+    cwd: str | None = None
+    timeout: int = Field(default=30, ge=1)
+    enabled: bool = True
+    description: str = ""
+
+    @model_validator(mode="after")
+    def _check_transport_fields(self):
+        if self.transport == "stdio" and not self.command:
+            raise ValueError("stdio 传输必须提供 command")
+        if self.transport in ("sse", "streamable_http") and not self.url:
+            raise ValueError(f"{self.transport} 传输必须提供 url")
+        return self
+
+
+class McpConnectionUpdate(BaseModel):
+    # extra="forbid"：传 server_name/transport → 422（改 = 删除重建）
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool | None = None
+    url: str | None = None
+    command: str | None = None
+    args: list[str] | None = None
+    env: dict[str, str] | None = None
+    headers: dict[str, str] | None = None
+    cwd: str | None = None
+    timeout: int | None = Field(default=None, ge=1)
+    description: str | None = None
+
+
+class McpConnectionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    server_name: str
+    transport: str
+    command: str | None
+    args_json: list | None      # ← 字段名 = 列名，from_attributes 按 __getattribute__ 取
+    url: str | None
+    headers_json: dict | None
+    env_json: dict | None
+    cwd: str | None
+    timeout: int
+    enabled: bool
+    description: str | None
