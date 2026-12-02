@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>UI1-A · 静纸 · ChatGPT 式极简</title>
+<style>
+  :root{--bg:#faf7f2;--panel:#ffffff;--bd:#e7e2d8;--txt:#2b2a26;--dim:#8a8578;--acc:#7c83ff;--ub:#efe9df;--ok:#3d8f6a;--mono:Consolas,monospace}
+  *{margin:0;box-sizing:border-box;font-family:"Segoe UI",system-ui,sans-serif}
+  body{background:var(--bg);color:var(--txt);height:100vh;display:flex;overflow:hidden}
+  /* 会话侧栏（可收起） */
+  .side{width:230px;background:#f3efe8;border-right:1px solid var(--bd);display:flex;flex-direction:column;padding:12px}
+  .newbtn{background:var(--acc);color:#fff;border:none;border-radius:10px;height:38px;font-size:13px;font-weight:600;cursor:pointer}
+  .nav{display:flex;gap:8px;margin:12px 0;font-size:12px}
+  .nav span{padding:5px 9px;border-radius:8px;color:var(--dim);cursor:pointer}
+  .nav span.on{background:#fff;color:var(--txt);border:1px solid var(--bd)}
+  .group{font-size:11px;color:var(--dim);margin:10px 4px 4px}
+  .item{font-size:13px;padding:8px 10px;border-radius:8px;color:var(--txt);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .item.on{background:#fff;border:1px solid var(--bd)}
+  .me{margin-top:auto;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dim);border-top:1px solid var(--bd);padding-top:10px}
+  /* 主栏 */
+  .main{flex:1;display:flex;flex-direction:column;min-width:0}
+  .top{height:48px;display:flex;align-items:center;padding:0 20px;border-bottom:1px solid var(--bd);font-size:13px}
+  .top b{font-weight:600} .top .st{margin-left:auto;font-size:11px;color:var(--ok)}
+  /* 对话流：居中窄栏，助手全宽、用户右气泡 */
+  .flow{flex:1;overflow-y:auto;display:flex;justify-content:center}
+  .col{width:min(720px,92%);padding:26px 0;display:grid;gap:22px;align-content:start}
+  .u{justify-self:end;max-width:78%;background:var(--ub);border-radius:14px;padding:10px 14px;font-size:13.5px}
+  .a{font-size:13.5px;line-height:1.75}
+  .a .ah{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+  .a .av{width:22px;height:22px;border-radius:6px;background:var(--acc);color:#fff;display:grid;place-items:center;font-size:11px}
+  .a .an{font-size:12px;color:var(--dim)}
+  .refs{margin-top:8px;display:flex;gap:6px;flex-wrap:wrap}
+  .ref{font-size:11px;color:var(--dim);border:1px solid var(--bd);border-radius:999px;padding:3px 10px;background:#fff}
+  /* 底部悬浮胶囊输入框 */
+  .composer{padding:0 0 18px;display:flex;justify-content:center}
+  .pill{width:min(720px,92%);background:#fff;border:1px solid var(--bd);border-radius:16px;padding:12px 14px;box-shadow:0 6px 24px #d8d2c455}
+  .pill textarea{width:100%;border:none;outline:none;resize:none;font-size:13.5px;background:none;height:42px;color:var(--txt)}
+  .pillbar{display:flex;align-items:center;gap:8px;margin-top:6px}
+  .mode{font-size:11px;color:var(--dim);border:1px solid var(--bd);border-radius:999px;padding:4px 10px;cursor:pointer}
+  .mode.on{color:var(--acc);border-color:var(--acc);background:#7c83ff0f}
+  .send{margin-left:auto;width:34px;height:34px;border-radius:50%;background:var(--acc);color:#fff;border:none;cursor:pointer}
+</style>
+</head>
+<body>
+  <div class="side">
+    <button class="newbtn">＋ 新对话</button>
+    <div class="nav"><span class="on">💬 对话</span><span>📚 知识库</span><span>🔌 MCP</span></div>
+    <div class="group">今天</div>
+    <div class="item on">Kafka 分区机制是什么</div>
+    <div class="item">帮我对比两份合同条款</div>
+    <div class="group">昨天</div>
+    <div class="item">联网查一下 Tavily</div>
+    <div class="me"><span style="width:7px;height:7px;border-radius:50%;background:var(--ok)"></span>admin · 退出</div>
+  </div>
+  <div class="main">
+    <div class="top"><b>Kafka 分区机制是什么</b><span class="st">● 已连接 · agent_with_kb</span></div>
+    <div class="flow"><div class="col">
+      <div class="u">Kafka 的分区机制是什么？消费者是怎么分配分区的？</div>
+      <div class="a">
+        <div class="ah"><div class="av">r</div><span class="an">ragbase · agent_with_kb</span></div>
+        Kafka 把每个主题切分为多个<strong>分区（Partition）</strong>，分区是并行与顺序性的基本单位…
+        <div class="refs"><span class="ref">📄 kafka-架构.pdf · p12</span><span class="ref">📄 部署手册.md · §3</span><span class="ref">🌐 tavily · "kafka partition"</span></div>
+      </div>
+      <div class="u">那如果消费者扩容了呢？</div>
+      <div class="a"><div class="ah"><div class="av">r</div><span class="an">ragbase</span></div>扩容会触发<strong>再均衡（Rebalance）</strong>…</div>
+    </div></div>
+    <div class="composer"><div class="pill">
+      <textarea placeholder="给 ragbase 发送消息，Enter 发送（Shift+Enter 换行）"></textarea>
+      <div class="pillbar"><span class="mode on">agent_with_kb</span><span class="mode">rag</span><span class="mode">agent</span><button class="send">↑</button></div>
+    </div></div>
+  </div>
+</body>
+</html>

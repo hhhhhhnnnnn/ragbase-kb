@@ -1,0 +1,78 @@
+# ragbase 配置模板：复制为 config.yaml 后按需修改（config.yaml 不入库，含真实密钥）
+# 环境变量优先级高于本文件，变量名为 RAGBASE_ + 大写字段名，如 RAGBASE_ROOT、RAGBASE_API_TOKEN。
+# 密钥类字段（*_api_key / api_token）生产部署建议全部走环境变量。
+
+# root: 数据根目录，默认项目根；数据落在 <root>/data 下
+# root: .
+
+# database_url: SQLAlchemy 连接 URI，默认 SQLite；生产可切换 mysql+pymysql://user:pwd@host:3306/dbname
+database_url: "sqlite:///./data/ragbase.db"
+
+# log_level: 日志级别（INFO / DEBUG / WARNING ...）
+log_level: "INFO"
+
+# default_embed_model: 新建知识库的默认 Embedding 模型
+default_embed_model: "bge-large-zh-v1.5"
+
+# api_host / api_port: API 服务绑定地址与端口；对外部署绑 0.0.0.0 需自行承担网络安全
+api_host: "127.0.0.1"
+api_port: 8900
+
+# api_token: M7 极简鉴权令牌。M9 起 = admin 主密钥（脚本/自动化旁路，映射 admin 身份）
+# 生产部署必设强随机值：python -c "import secrets; print(secrets.token_urlsafe(24))"
+api_token: ""
+
+# jwt_secret: M9 JWT 签名密钥。空 = 每次启动随机生成（重启后全部会话失效）并告警
+jwt_secret: ""
+
+# session_expire_days: 登录会话（JWT）有效期（天）
+session_expire_days: 7
+
+# ── M2 摄取流水线 ────────────────────────────────────────────
+
+# embedding_base_url / embedding_api_key: OpenAI 兼容 Embedding API 地址与密钥
+embedding_base_url: "https://embed.example.com/v1"
+embedding_api_key: ""
+
+# embedding_model: 当前生效的 Embedding 模型（rebuild 全库重建时回写 kb.embed_model）
+embedding_model: "bge-large-zh-v1.5"
+
+# embedding_batch_size: 单批嵌入文本条数；部分模型有输入上限（如 doubao-embedding-vision 单批最多 10）
+embedding_batch_size: 16
+
+# embedding_timeout: Embedding 请求超时（秒）
+embedding_timeout: 60
+
+# chunk_size / chunk_overlap: 分块目标长度与相邻块重叠（overlap 必须小于 chunk_size）
+chunk_size: 750
+chunk_overlap: 150
+
+# title_enhance: Markdown 摄取时把所在标题前置到每个分块
+title_enhance: true
+
+# max_file_mb: 单文件上传体积上限（MB），超出返回 413
+max_file_mb: 20
+
+# ── M3 检索对话 ──────────────────────────────────────────────
+
+# llm_base_url / llm_api_key / llm_model: OpenAI 兼容 LLM API；llm_model 为空时 chat 端点返回 503
+llm_base_url: "https://llm.example.com/v1"
+llm_api_key: ""
+llm_model: ""
+
+# llm_temperature / llm_max_tokens: 采样温度与单次生成 token 上限
+llm_temperature: 0.3
+llm_max_tokens: 2048
+
+# chat_top_k / chat_score_threshold: 检索返回条数与命中分数阈值（空 = 不过滤）
+chat_top_k: 5
+# chat_score_threshold: 0.5
+
+# ── M4 Agent ─────────────────────────────────────────────────
+
+# search_provider / search_api_key: 联网搜索后端；key 为空时 web_search 返回"未配置"文本，不报错
+search_provider: "tavily"
+search_api_key: ""
+
+# agent_max_rounds: Agent 工具循环最大轮数，耗尽后强制总结
+agent_max_rounds: 8

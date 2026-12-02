@@ -7,10 +7,10 @@ def _seed(client, session, settings):
     from app.services import ingest_service as ing
     from app.services import kb_service as kbs
 
-    kbs.create_kb(session, name="samples", description="d", embed_model="e")
-    f = ing.create_file_record(session, "samples", "guide.md", MD.encode())
-    ing.ingest_file(session, kbs.get_kb(session, "samples"), f,
-                    embedder=FakeEmbedder(), store=make_store(settings)("samples"))
+    kb = kbs.create_kb(session, name="samples", description="d", embed_model="e")
+    f = ing.create_file_record(session, kb, "guide.md", MD.encode())
+    ing.ingest_file(session, kb, f,
+                    embedder=FakeEmbedder(), store=make_store(settings)(kb.id))
     cid = client.post("/api/v1/conversations",
                       json={"kb_name": "samples", "title": "问答"}).json()["id"]
     return cid

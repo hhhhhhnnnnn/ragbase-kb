@@ -29,11 +29,11 @@ def test_upload_missing_kb_404(client):
 
 
 def test_upload_filename_sanitized(client, settings):
-    # Review Focus #1：路径穿越文件名必须消毒后落盘
-    client.post("/api/v1/kb", json=CREATE)
+    # Review Focus #1：路径穿越文件名必须消毒后落盘（M9b：目录按 kb.id）
+    kb_id = client.post("/api/v1/kb", json=CREATE).json()["id"]
     r = _upload(client, "samples", "../../evil name.md", "内容".encode())
     assert r.status_code == 200
-    stored = [p.name for p in (settings.uploads_dir / "samples").iterdir()]
+    stored = [p.name for p in (settings.uploads_dir / str(kb_id)).iterdir()]
     assert len(stored) == 1
     name = stored[0]
     assert name.startswith("1_") and ".." not in name

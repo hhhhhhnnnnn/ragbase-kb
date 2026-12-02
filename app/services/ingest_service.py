@@ -16,10 +16,7 @@ from app.services import kb_service as kbs
 from app.services.errors import IngestError, KbNotFoundError
 
 
-def create_file_record(session: Session, kb_name: str, filename: str, data: bytes) -> KBFile:
-    kb = kbs.get_kb(session, kb_name)
-    if kb is None:
-        raise KbNotFoundError(f"知识库不存在: {kb_name}")
+def create_file_record(session: Session, kb: KB, filename: str, data: bytes) -> KBFile:
     if Path(filename).suffix.lower() not in SUPPORTED_EXTS:
         raise UnsupportedFormatError(f"不支持的文件格式: {filename}")
     if not data:
@@ -29,7 +26,7 @@ def create_file_record(session: Session, kb_name: str, filename: str, data: byte
     f = KBFile(kb_id=kb.id, filename=filename, path="", status="pending", chunk_count=0)
     session.add(f)
     session.commit()  # 先提交拿自增 id
-    dest = get_settings().uploads_dir / kb_name / f"{f.id}_{safe}"
+    dest = get_settings().uploads_dir / str(kb.id) / f"{f.id}_{safe}"
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(data)
     f.path = str(dest)
@@ -104,15 +101,12 @@ def _drop_old_chunks(session: Session, file: KBFile, store) -> None:
     session.commit()
 
 
-def delete_file(session: Session, kb_name: str, file_id: int) -> bool:
-    kb = kbs.get_kb(session, kb_name)
-    if kb is None:
-        return False
+def delete_file(session: Session, kb: KB, file_id: int) -> bool:
     f = session.scalar(select(KBFile).where(KBFile.id == file_id, KBFile.kb_id == kb.id))
     if f is None:
         return False
 
-    store = FaissVectorStore(get_settings().vectorstores_dir / kb_name)
+    store = FaissVectorStore(get_settings().vectorstores_dir / str(kb.id))
     ids = list(session.scalars(select(KBChunk.id).where(KBChunk.file_id == f.id)))
     store.remove_ids(ids)
 
@@ -128,7 +122,7 @@ def delete_file(session: Session, kb_name: str, file_id: int) -> bool:
 
 def reingest_file(
     session: Session,
-    kb_name: str,
+    kb: KB,
     file_id: int,
     *,
     embedder,
@@ -136,25 +130,19 @@ def reingest_file(
     chunk_size: int | None = None,
     chunk_overlap: int | None = None,
 ) -> KBFile:
-    kb = kbs.get_kb(session, kb_name)
-    if kb is None:
-        raise KbNotFoundError(f"知识库不存在: {kb_name}")
-    f = get_file(session, kb_name, file_id)
+    f = get_file(session, kb, file_id)
     if f is None:
         raise KbNotFoundError(f"文件不存在: {file_id}")
     return ingest_file(session, kb, f, embedder=embedder, store=store,
                        chunk_size=chunk_size, chunk_overlap=chunk_overlap)
 
 
-def rebuild_kb(session: Session, kb_name: str, *, embedder, store_factory) -> int:
-    kb = kbs.get_kb(session, kb_name)
-    if kb is None:
-        raise KbNotFoundError(f"知识库不存在: {kb_name}")
-    store = store_factory(kb_name)
+def rebuild_kb(session: Session, kb: KB, *, embedder, store_factory) -> int:
+    store = store_factory(kb.id)
     ok = 0
-    for f in list_files(session, kb_name):
+    for f in list_files(session, kb):
         try:
-            reingest_file(session, kb_name, f.id, embedder=embedder, store=store)
+            reingest_file(session, kb, f.id, embedder=embedder, store=store)
             ok += 1
         except Exception:
             continue  # 单文件失败不阻断全库：状态已落 failed，可单独重试
@@ -163,15 +151,9 @@ def rebuild_kb(session: Session, kb_name: str, *, embedder, store_factory) -> in
     return ok
 
 
-def list_files(session: Session, kb_name: str) -> list[KBFile]:
-    kb = kbs.get_kb(session, kb_name)
-    if kb is None:
-        return []
+def list_files(session: Session, kb: KB) -> list[KBFile]:
     return list(session.scalars(select(KBFile).where(KBFile.kb_id == kb.id)).all())
 
 
-def get_file(session: Session, kb_name: str, file_id: int) -> KBFile | None:
-    kb = kbs.get_kb(session, kb_name)
-    if kb is None:
-        return None
+def get_file(session: Session, kb: KB, file_id: int) -> KBFile | None:
     return session.scalar(select(KBFile).where(KBFile.id == file_id, KBFile.kb_id == kb.id))

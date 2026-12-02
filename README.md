@@ -2,7 +2,7 @@
 
 精简的 RAG + Agent + MCP 基座服务：以「后续产品底座」为定位，参照 Langchain-Chatchat 的架构经验从零搭建，只保留三条核心能力线（RAG 知识库问答、Agent 工具调用、MCP 外部工具生态）。
 
-当前已完成 **M1**（骨架 + 配置/日志 + 数据库 + 知识库 CRUD）、**M2**（文档摄取流水线）、**M3**（检索问答：SSE 流式 + 引用溯源 + 会话历史）、**M4**（Agent：三模式 + tool_registry + 内置工具 + 工具事件流）与 **M5**（MCP：连接管理 CRUD + 三种传输 client + 工具合流）。后续里程碑：前端（M6）。
+当前已完成 **M1**（骨架 + 配置/日志 + 数据库 + 知识库 CRUD）、**M2**（文档摄取流水线）、**M3**（检索问答：SSE 流式 + 引用溯源 + 会话历史）、**M4**（Agent：三模式 + tool_registry + 内置工具 + 工具事件流）、**M5**（MCP：连接管理 CRUD + 三种传输 client + 工具合流）与 **M6**（Web 控制台：对话/知识库/MCP 管理）。**M1–M6 全部完成。**
 
 - 设计文档：[docs/specs/2026-11-12-rag-agent-mcp-base-design.md](docs/specs/2026-11-12-rag-agent-mcp-base-design.md)
 - M1 实施计划：[docs/plans/2026-11-13-ragbase-m1-skeleton.md](docs/plans/2026-11-13-ragbase-m1-skeleton.md)
@@ -10,6 +10,7 @@
 - M3 实施计划：[docs/plans/2026-11-18-ragbase-m3-retrieval-chat.md](docs/plans/2026-11-18-ragbase-m3-retrieval-chat.md)
 - M4 实施计划：[docs/plans/2026-11-19-ragbase-m4-agent.md](docs/plans/2026-11-19-ragbase-m4-agent.md)
 - M5 实施计划：[docs/plans/2026-11-20-ragbase-m5-mcp.md](docs/plans/2026-11-20-ragbase-m5-mcp.md)
+- M6 设计稿：[docs/specs/2026-11-22-m6-console-frontend-design.md](docs/specs/2026-11-22-m6-console-frontend-design.md)｜实施计划：[docs/plans/2026-11-22-ragbase-m6-console.md](docs/plans/2026-11-22-ragbase-m6-console.md)
 
 ## 安装
 
@@ -25,6 +26,8 @@ pip install -e ".[dev]"
 
 单文件 `config.yaml`（项目根），环境变量 `RAGBASE_<大写字段名>` 优先于文件，如 `RAGBASE_ROOT`、`RAGBASE_API_PORT`。
 
+> **旧克隆升级（M8）**：`config.yaml` 已移出版本控制（真实密钥不入库）。既有克隆请执行一次 `git rm --cached config.yaml`，随下次提交生效；之后本地改动不再进库。新克隆直接 `cp config.example.yaml config.yaml`。
+
 | 字段 | 默认值 | 说明 |
 |---|---|---|
 | `root` | 项目根 | 数据根目录，数据落在 `<root>/data` 下 |
@@ -33,10 +36,11 @@ pip install -e ".[dev]"
 | `default_embed_model` | `bge-large-zh-v1.5` | 新建知识库的默认 Embedding 模型 |
 | `api_host` | `127.0.0.1` | API 绑定地址 |
 | `api_port` | `8900` | API 端口 |
+| `api_token` | 空 | M7 极简鉴权令牌；**空 = 关闭鉴权**（本地开发），非空 = `/api/*` 全部要求 `Authorization: Bearer <token>`；环境变量 `RAGBASE_API_TOKEN` 优先，轮换后需重启进程 |
 | `embedding_base_url` | `https://embed.example.com/v1` | OpenAI 兼容 Embedding API 地址 |
 | `embedding_api_key` | 空 | Embedding API 密钥；生产建议走 `RAGBASE_EMBEDDING_API_KEY` |
 | `embedding_model` | `bge-large-zh-v1.5` | 当前生效的 Embedding 模型（全库重建时回写 kb.embed_model） |
-| `embedding_batch_size` | `16` | 单批嵌入文本条数 |
+| `embedding_batch_size` | `16` | 单批嵌入文本条数；部分模型有输入上限（如 doubao-embedding-vision 单批最多 10，超限报错），按所用模型调整 |
 | `embedding_timeout` | `60` | Embedding 请求超时（秒） |
 | `chunk_size` | `750` | 分块目标长度（字符） |
 | `chunk_overlap` | `150` | 相邻块重叠字符数（必须小于 chunk_size） |
@@ -53,12 +57,17 @@ pip install -e ".[dev]"
 | `search_api_key` | 空 | 搜索 API key；为空时 web_search 返回「未配置」文本，不报错 |
 | `agent_max_rounds` | `8` | Agent 工具循环最大轮数，耗尽后强制总结（M4） |
 
-> 开发期 schema 变更不做迁移：升级代码后删除 `data/ragbase.db`，启动时自动重建。
+> 鉴权与多用户（M7/M9）：`api_token` = **admin 主密钥**（脚本/自动化旁路，映射 admin 身份）。交互用户走 `POST /api/v1/auth/login`（用户名+密码 → JWT）；首个 admin 由 `python -m app.cli create-admin <用户名>` 引导创建，其余用户由 admin 经 `POST /api/v1/users` 管理。普通用户只见自己的知识库/会话；MCP 连接为 admin 托管的共享资源（普通用户只读可用）。`/health`、静态页面与 `/docs` 不在鉴权范围内。所有 `/api/*` 的 curl 示例都要加请求头 `-H "Authorization: Bearer <token>"`。
+
+> 数据库迁移（M8）：升级代码**不再删库**——启动时自动迁移（有版本表 → `upgrade head`，失败会阻断启动并报错，不会带旧 schema 静默运行；全新库 → 建表并标记最新版本；M8 之前的存量库首次启动自动补标记）。迁移文件在 `migrations/`，模型变更后用 `alembic revision --autogenerate -m "说明"` 生成；SQLite 改列/改类型由 batch 模式自动处理（env.py 已配 `render_as_batch=True`）。损坏的老库仍可删 `data/ragbase.db` 重建（兜底）。
 
 ## 快速开始
 
 ```bash
-# 启动（项目根目录下执行）
+# 1. 准备配置：复制模板为 config.yaml 后填入你的密钥（config.yaml 不入库）
+cp config.example.yaml config.yaml   # Windows: Copy-Item config.example.yaml config.yaml
+
+# 2. 启动（项目根目录下执行）
 python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8900
 ```
 
@@ -181,10 +190,41 @@ curl -X DELETE http://127.0.0.1:8900/api/v1/mcp/1
 
 依赖与透传：`mcp>=1.8`（官方 python-sdk）；stdio 传输的 `command` / `args` / `env` / `cwd` **原样透传**（不截断参数、不合并系统环境变量——针对原项目缺陷的反教训）。
 
+## 控制台前端（M6）
+
+自带 Web 控制台：对话（三模式 SSE 流式 + 工具卡/引用卡）、知识库管理（上传进度/重新摄取/整库重建）、MCP 连接管理（三传输动态表单 + 启用开关）。技术栈 React 18 + Vite + TypeScript + Ant Design 5，代码在 `web/`（Node ≥18，npm）。
+
+```bash
+# 开发（两个终端：后端 8900 + 前端 5173，Vite 代理 /api 与 /health，无 CORS）
+python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8900
+cd web && npm install && npm run dev      # http://localhost:5173
+
+# 生产：构建后由 FastAPI 挂载（dist 存在才挂载；纯 API 部署不受影响）
+cd web && npm run build                   # 产物 web/dist
+python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8900
+# 浏览器打开 http://127.0.0.1:8900/ 即控制台（SPA 路由刷新不 404）
+```
+
+行为约定：agent / agent_with_kb 模式的引用卡在回答完成后经消息回读补齐（refs 仅落库不在 SSE 流上）；历史消息的工具卡只显示名字与参数（工具结果不落库）；上传/重建的进度反馈 = 文件列表 2s 轮询（摄取端点是同步的）；流式中切换会话即中断请求，已生成部分由后端落库。
+
+前端测试（仅纯函数：SSE 解析 / 错误归一化 / 消息 reducer）：
+
+```bash
+cd web && npm test
+```
+
 ## 测试
 
 ```bash
 python -m pytest -v
+```
+
+## 质量门禁（M8）
+
+一键跑齐三套件（后端测试 → 前端测试 → 生产构建），任一失败即非零退出，改完代码交提交前跑一次：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\check.ps1
 ```
 
 ## 目录结构
@@ -202,6 +242,7 @@ ragbase/
 │   ├── db/            # SQLAlchemy models + engine/session
 │   └── core/          # config(yaml) / logger
 ├── config.yaml        # 唯一配置文件
+├── web/               # M6：控制台前端（React + Vite + TS + AntD；dist 由 FastAPI 挂载）
 ├── data/              # 运行时数据（git 忽略）：sqlite / uploads / vectorstores / logs
 └── tests/
 ```

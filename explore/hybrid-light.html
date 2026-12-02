@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>混合稿 · B 门户登录 × A 胶囊顶栏（浅色）</title>
+<style>
+  :root{--bg:#faf7f2;--panel:#ffffff;--bd:#e7e2d8;--txt:#2b2a26;--dim:#8a8578;--acc:#7c83ff;--acc-d:#5b62e8;--ok:#3d8f6a}
+  *{margin:0;box-sizing:border-box;font-family:"Segoe UI",system-ui,sans-serif}
+  body{background:#f3efe8;color:var(--txt);padding:32px;display:grid;gap:48px}
+  .tag{font-size:12px;color:var(--dim);letter-spacing:.1em}
+  /* ① 登录：B 分屏（浅色纸感） */
+  .screen{height:520px;border:1px solid var(--bd);border-radius:14px;display:flex;overflow:hidden;background:var(--panel);box-shadow:0 8px 30px #d8d2c440}
+  .left{width:40%;background:#f5f1e8;border-right:1px solid var(--bd);padding:36px;display:flex;flex-direction:column;justify-content:space-between}
+  .logo{width:44px;height:44px;border-radius:12px;background:var(--acc);color:#fff;display:grid;place-items:center;font-weight:700;font-size:20px;box-shadow:0 4px 14px #7c83ff55}
+  .left h1{font-size:22px;line-height:1.35;font-weight:600}
+  .left h1 em{color:var(--acc);font-style:normal}
+  .meta{font-size:11px;color:var(--dim);display:grid;gap:6px}
+  .meta i{font-style:normal;color:var(--ok)}
+  .right{flex:1;display:grid;place-items:center}
+  .form{width:320px;display:grid;gap:16px}
+  .form h2{font-size:17px}
+  .form p{font-size:12px;color:var(--dim);margin-top:-10px}
+  label{font-size:11px;color:var(--dim);display:block;margin-bottom:6px}
+  input{width:100%;background:#fff;border:1px solid var(--bd);border-radius:8px;height:40px;padding:0 12px;color:var(--txt);font-size:13px;outline:none}
+  input:focus{border-color:var(--acc);box-shadow:0 0 0 3px #7c83ff22}
+  .btn{background:var(--acc-d);border:none;border-radius:8px;height:40px;color:#fff;font-weight:600;cursor:pointer}
+  .btn:hover{background:var(--acc)}
+  /* ② 顶栏：A 胶囊（浅色控制台） */
+  .app{height:220px;border:1px solid var(--bd);border-radius:14px;background:var(--bg);display:flex;overflow:hidden;box-shadow:0 8px 30px #d8d2c440}
+  .rail{width:52px;background:#f1ece3;border-right:1px solid var(--bd);display:flex;flex-direction:column;align-items:center;gap:14px;padding-top:14px}
+  .ric{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--dim);font-size:14px}
+  .ric.on{background:#fff;color:var(--txt);border:1px solid var(--bd)}
+  .main{flex:1;display:flex;flex-direction:column}
+  .top{height:46px;background:#fff;border-bottom:1px solid var(--bd);display:flex;align-items:center;padding:0 16px;gap:12px}
+  .crumb{font-size:13px;color:var(--dim)} .crumb b{color:var(--txt)}
+  .chip{margin-left:auto;display:flex;align-items:center;gap:10px;font-size:12px}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--ok)}
+  .who{color:var(--txt);background:var(--bg);border:1px solid var(--bd);border-radius:999px;padding:5px 12px}
+  .out{color:var(--dim);background:none;border:1px solid var(--bd);border-radius:8px;padding:5px 12px;cursor:pointer}
+  .work{flex:1;display:grid;place-items:center;color:#c9c3b6;font-size:13px}
+</style>
+</head>
+<body>
+  <div>
+    <div class="tag">① 登录态 · B 分屏门户（浅色纸感）</div>
+    <div class="screen">
+      <div class="left">
+        <div class="logo">r</div>
+        <h1>把本地文档<br>变成<em>可对话的知识</em></h1>
+        <div class="meta"><span><i>●</i> 后端在线 · v0.1.0</span><span>RAG / Agent / MCP · 单进程工程台</span></div>
+      </div>
+      <div class="right">
+        <div class="form">
+          <h2>欢迎回来</h2>
+          <p>使用管理员分配的账号登录</p>
+          <div><label>用户名</label><input value="admin"></div>
+          <div><label>密码</label><input type="password" value="········"></div>
+          <button class="btn">进入工程台</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="tag">② 应用内 · 顶栏身份胶囊 + 退出（浅色控制台）</div>
+    <div class="app">
+      <div class="rail"><div class="ric">r</div><div class="ric on">💬</div><div class="ric">📚</div><div class="ric">🔌</div></div>
+      <div class="main">
+        <div class="top">
+          <div class="crumb">💬 对话 / <b>samples</b></div>
+          <div class="chip"><span class="dot"></span><span class="who">🟢 admin</span><button class="out">退出</button></div>
+        </div>
+        <div class="work">— 会话工作区 —</div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

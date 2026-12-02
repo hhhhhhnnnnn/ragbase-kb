@@ -1,4 +1,4 @@
-"""API 层依赖注入工厂：Task 4/6/7 的 service 由此拿到真实 embedder/store/llm。"""
+"""API 层依赖注入工厂：service 由此拿到真实 embedder/store/llm。"""
 from fastapi import HTTPException
 
 from app.core.config import get_settings
@@ -17,8 +17,8 @@ def get_embedder() -> OpenAIEmbeddingClient:
 
 
 def get_store_factory():
-    def make(kb_name: str) -> FaissVectorStore:
-        return FaissVectorStore(get_settings().vectorstores_dir / kb_name)
+    def make(kb_id: int) -> FaissVectorStore:
+        return FaissVectorStore(get_settings().vectorstores_dir / str(kb_id))  # M9b：目录按 kb.id
     return make
 
 

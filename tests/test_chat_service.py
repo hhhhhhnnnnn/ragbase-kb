@@ -12,9 +12,9 @@ MD = "# 指南\n\n" + "知识库正文内容。" * 20
 
 def _seed_conversation(session, settings):
     kb = kbs.create_kb(session, name="samples", description="d", embed_model="e")
-    f = ing.create_file_record(session, "samples", "guide.md", MD.encode())
-    ing.ingest_file(session, kb, f, embedder=FakeEmbedder(), store=make_store(settings)("samples"))
-    conv = convs.create_conversation(session, "samples", "问答")
+    f = ing.create_file_record(session, kb, "guide.md", MD.encode())
+    ing.ingest_file(session, kb, f, embedder=FakeEmbedder(), store=make_store(settings)(kb.id))
+    conv = convs.create_conversation(session, kb, "问答")
     return kb, conv
 
 

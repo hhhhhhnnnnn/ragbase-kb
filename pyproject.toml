@@ -24,6 +24,9 @@ dependencies = [
     "langchain>=0.3",
     "langchain-openai>=0.2",
     "mcp>=1.8,<2",
+    "alembic>=1.13,<2",
+    "bcrypt>=4",
+    "PyJWT>=2.8",
 ]
 
 [project.optional-dependencies]

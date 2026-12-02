@@ -70,15 +70,13 @@ def test_make_dirs_creates_data_layout(tmp_path, monkeypatch):
 
 def test_yaml_overrides_defaults(tmp_path, monkeypatch):
     monkeypatch.setenv("RAGBASE_ROOT", str(tmp_path))
-    yaml_path = Path(__file__).resolve().parent.parent / "config.yaml"
-    original = yaml_path.read_text(encoding="utf-8")
+    # autouse 已把 yaml 源隔离到 tmp 空文件——这里改指自己的临时 yaml，
+    # 不再临时改写/还原仓库真实 config.yaml（旧写法对运行中的服务有竞态风险）
+    yaml_path = tmp_path / "test-config.yaml"
     yaml_path.write_text("api_port: 9001\n", encoding="utf-8")
-    try:
-        get_settings.cache_clear()
-        assert get_settings().api_port == 9001
-    finally:
-        yaml_path.write_text(original, encoding="utf-8")  # 还原模板，避免污染仓库与其余用例
-        get_settings.cache_clear()
+    monkeypatch.setitem(Settings.model_config, "yaml_file", yaml_path)
+    get_settings.cache_clear()
+    assert get_settings().api_port == 9001
 
 
 def test_m2_config_defaults(tmp_path, monkeypatch):
@@ -100,3 +98,63 @@ def test_m3_config_defaults(tmp_path, monkeypatch):
     assert s.llm_api_key == "" and s.llm_model == ""
     assert s.llm_temperature == 0.3 and s.llm_max_tokens == 2048
     assert s.chat_top_k == 5 and s.chat_score_threshold is None
+
+
+def test_m7_config_defaults(tmp_path, monkeypatch):
+    monkeypatch.setenv("RAGBASE_ROOT", str(tmp_path))
+    get_settings.cache_clear()
+    s = get_settings()
+    assert s.api_token == ""  # 空 = 鉴权关闭（本地开发零打扰）
+
+
+def test_api_token_env_override(tmp_path, monkeypatch):
+    monkeypatch.setenv("RAGBASE_ROOT", str(tmp_path))
+    monkeypatch.setenv("RAGBASE_API_TOKEN", "tk-env")
+    get_settings.cache_clear()
+    assert get_settings().api_token == "tk-env"
+
+
+def test_m9_config_defaults(tmp_path, monkeypatch):
+    monkeypatch.setenv("RAGBASE_ROOT", str(tmp_path))
+    get_settings.cache_clear()
+    s = get_settings()
+    assert s.jwt_secret == ""  # 空 = 每次启动随机生成（重启全员失效），生产必设
+    assert s.session_expire_days == 7
+
+
+def test_jwt_secret_env_override(tmp_path, monkeypatch):
+    monkeypatch.setenv("RAGBASE_ROOT", str(tmp_path))
+    monkeypatch.setenv("RAGBASE_JWT_SECRET", "sec-env")
+    get_settings.cache_clear()
+    assert get_settings().jwt_secret == "sec-env"
+
+
+def test_config_example_in_sync_with_settings():
+    # M8 密钥治理：模板必须与 Settings 字段同步（将来加字段忘更新模板 → 这里红）
+    from pathlib import Path
+
+    example = Path(__file__).resolve().parent.parent / "config.example.yaml"
+    assert example.is_file(), "config.example.yaml 不存在"
+    text = example.read_text(encoding="utf-8")
+    keys = {
+        line.split(":")[0].strip()
+        for line in text.splitlines()
+        if line and not line.strip().startswith("#") and ":" in line
+    }
+    unknown = keys - set(Settings.model_fields)
+    assert not unknown, f"example 里有 Settings 不认识的字段: {unknown}"
+
+
+def test_config_example_parses_with_empty_secrets(tmp_path, monkeypatch):
+    # 模板可直接解析（新人 cp 后改值即可用），且所有密钥字段必须留空
+    from pathlib import Path
+
+    example = Path(__file__).resolve().parent.parent / "config.example.yaml"
+    monkeypatch.setenv("RAGBASE_ROOT", str(tmp_path))
+    monkeypatch.setitem(Settings.model_config, "yaml_file", example)
+    get_settings.cache_clear()
+    s = get_settings()
+    assert s.llm_api_key == ""
+    assert s.embedding_api_key == ""
+    assert s.search_api_key == ""
+    assert s.api_token == ""

@@ -33,7 +33,7 @@ def stream_chat(
     hits = []
     kb = session.get(KB, conversation.kb_id) if conversation.kb_id else None
     if kb is not None:
-        store = store_factory(kb.name)  # 工厂合同：make(kb_name: str)
+        store = store_factory(kb.id)  # 工厂合同：make(kb_id: int)（M9b 目录按 id）
         hits = retrieval_service.search(
             session, kb, query, embedder=embedder, store=store,
             top_k=top_k if top_k is not None else s.chat_top_k,

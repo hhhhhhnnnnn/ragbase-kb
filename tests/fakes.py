@@ -16,8 +16,8 @@ class FakeEmbedder:
 
 
 def make_store(settings):
-    """工厂：kb_name -> FaissVectorStore（目录锚定在测试 settings 的 vectorstores 下）。"""
-    return lambda kb_name: FaissVectorStore(settings.vectorstores_dir / kb_name)
+    """工厂：任意键（kb_name 或 kb_id）→ FaissVectorStore（目录锚定测试 settings，键统一 str 化）。"""
+    return lambda key: FaissVectorStore(settings.vectorstores_dir / str(key))
 
 
 class FakeChat:

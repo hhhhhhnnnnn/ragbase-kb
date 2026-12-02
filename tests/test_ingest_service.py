@@ -18,27 +18,27 @@ MD = "# 标题\n\n" + "正文内容一。正文内容二。" * 10
 
 def _kb_and_file(session, settings, filename="a.md", data=MD.encode()):
     kb = kbs.create_kb(session, name="samples", description="d", embed_model="old-model")
-    f = ing.create_file_record(session, "samples", filename, data)
+    f = ing.create_file_record(session, kb, filename, data)
     return kb, f
 
 
 def test_create_file_record_states(session, settings):
-    _kb_and_file(session, settings)
+    kb, _ = _kb_and_file(session, settings)
     with pytest.raises(ValueError):
-        ing.create_file_record(session, "samples", "empty.md", b"")
+        ing.create_file_record(session, kb, "empty.md", b"")
     with pytest.raises(UnsupportedFormatError):
-        ing.create_file_record(session, "samples", "v.exe", b"MZ")
+        ing.create_file_record(session, kb, "v.exe", b"MZ")
     f = session.execute(select(KBFile)).scalars().first()
     assert f.status == "pending" and f.path  # 已落盘
 
 
 def test_ingest_success(session, settings):
     kb, f = _kb_and_file(session, settings)
-    ing.ingest_file(session, kb, f, embedder=FakeEmbedder(), store=make_store(settings)("samples"))
+    ing.ingest_file(session, kb, f, embedder=FakeEmbedder(), store=make_store(settings)(kb.id))
     assert f.status == "success" and f.chunk_count >= 1 and f.error_msg is None
     rows = session.execute(select(KBChunk).where(KBChunk.file_id == f.id)).scalars().all()
     assert rows and rows[0].meta_json.get("title") == "标题"
-    hits = make_store(settings)("samples").search(
+    hits = make_store(settings)(kb.id).search(
         [float(len(rows[0].content)), 1.0], top_k=3
     )
     assert rows[0].id in [i for i, _ in hits]
@@ -53,10 +53,10 @@ def test_ingest_embed_failure_marks_failed(session, settings):
 
     kb, f = _kb_and_file(session, settings)
     with pytest.raises(EmbeddingError):
-        ing.ingest_file(session, kb, f, embedder=Boom(), store=make_store(settings)("samples"))
+        ing.ingest_file(session, kb, f, embedder=Boom(), store=make_store(settings)(kb.id))
     assert f.status == "failed" and f.error_msg
     assert session.execute(select(KBChunk)).scalar_one_or_none() is None  # 零残留
-    assert make_store(settings)("samples").search([1.0, 1.0], top_k=5) == []
+    assert make_store(settings)(kb.id).search([1.0, 1.0], top_k=5) == []
 
 
 def test_ingest_empty_text_fails(session, settings):
@@ -67,15 +67,15 @@ def test_ingest_empty_text_fails(session, settings):
     w.write(buf)
     kb, f = _kb_and_file(session, settings, filename="blank.pdf", data=buf.getvalue())
     with pytest.raises(ing.IngestError, match="未提取到文本"):
-        ing.ingest_file(session, kb, f, embedder=FakeEmbedder(), store=make_store(settings)("samples"))
+        ing.ingest_file(session, kb, f, embedder=FakeEmbedder(), store=make_store(settings)(kb.id))
     assert f.status == "failed" and "未提取到文本" in f.error_msg
 
 
 def test_reingest_replaces_old_chunks(session, settings):
     kb, f = _kb_and_file(session, settings)
-    store = make_store(settings)("samples")
+    store = make_store(settings)(kb.id)
     ing.ingest_file(session, kb, f, embedder=FakeEmbedder(), store=store)
-    ing.reingest_file(session, "samples", f.id, embedder=FakeEmbedder(), store=store,
+    ing.reingest_file(session, kb, f.id, embedder=FakeEmbedder(), store=store,
                       chunk_size=100, chunk_overlap=10)
     rows = session.execute(select(KBChunk).where(KBChunk.file_id == f.id)).scalars().all()
     assert len(rows) == f.chunk_count  # 行数 = 最新一次，不叠加
@@ -84,26 +84,32 @@ def test_reingest_replaces_old_chunks(session, settings):
 
 def test_delete_file_removes_rows_vectors_and_disk(session, settings):
     kb, f = _kb_and_file(session, settings)
-    ing.ingest_file(session, kb, f, embedder=FakeEmbedder(), store=make_store(settings)("samples"))
+    ing.ingest_file(session, kb, f, embedder=FakeEmbedder(), store=make_store(settings)(kb.id))
     stored_path = Path(f.path)
     assert stored_path.exists()
-    assert ing.delete_file(session, "samples", f.id) is True
+    assert ing.delete_file(session, kb, f.id) is True
     assert session.execute(select(KBChunk)).scalar_one_or_none() is None
     # 持久化层面验证：重新实例化 store，被删文件的向量不再出现
-    assert make_store(settings)("samples").search([1.0, 1.0], top_k=5) == []
+    assert make_store(settings)(kb.id).search([1.0, 1.0], top_k=5) == []
     assert not stored_path.exists()
-    assert ing.delete_file(session, "samples", f.id) is False
+    assert ing.delete_file(session, kb, f.id) is False
 
 
 def test_rebuild_updates_embed_model(session, settings):
     kb, f = _kb_and_file(session, settings)
-    ing.ingest_file(session, kb, f, embedder=FakeEmbedder(), store=make_store(settings)("samples"))
-    n = ing.rebuild_kb(session, "samples", embedder=FakeEmbedder(),
+    ing.ingest_file(session, kb, f, embedder=FakeEmbedder(), store=make_store(settings)(kb.id))
+    n = ing.rebuild_kb(session, kb, embedder=FakeEmbedder(),
                        store_factory=make_store(settings))
     assert n == 1 and kb.embed_model == "fake-embed"
 
 
-def test_rebuild_missing_kb_raises(session, settings):
-    with pytest.raises(KbNotFoundError):
-        ing.rebuild_kb(session, "ghost", embedder=FakeEmbedder(),
-                       store_factory=make_store(settings))
+def test_rebuild_missing_kb_is_route_level_404(session, settings):
+    # M9b：服务层不再按名查 KB；"不存在"上移为路由层 resolve_kb 的 404（含跨用户不暴露语义）
+    from fastapi import HTTPException
+
+    from app.security import Principal
+    from app.services.scope import resolve_kb
+
+    with pytest.raises(HTTPException) as ei:
+        resolve_kb(session, "ghost", Principal(id=9, username="u", is_admin=False))
+    assert ei.value.status_code == 404

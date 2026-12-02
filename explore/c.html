@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>C · 终端会话</title>
+<style>
+  :root{--bg:#0b0c10;--panel:#101218;--bd:#1f2230;--txt:#dfe2ee;--dim:#8a90a8;--acc:#7c83ff;--ok:#4a8f6d;--err:#e5696f;--mono:"Cascadia Code",Consolas,"Courier New",monospace}
+  *{margin:0;box-sizing:border-box;font-family:var(--mono)}
+  body{background:#08090c;color:var(--txt);padding:32px;display:grid;gap:48px}
+  .tag{font-size:12px;color:var(--dim);letter-spacing:.1em}
+  /* ── 登录态：终端窗口 ── */
+  .screen{height:520px;background:var(--bg);border:1px solid var(--bd);border-radius:12px;display:grid;place-items:center}
+  .term{width:460px;background:var(--panel);border:1px solid var(--bd);border-radius:10px;overflow:hidden;box-shadow:0 12px 40px #0009}
+  .tbar{height:30px;background:#151720;border-bottom:1px solid var(--bd);display:flex;align-items:center;gap:6px;padding:0 12px}
+  .td{width:10px;height:10px;border-radius:50%}
+  .tbar span{font-size:11px;color:var(--dim);margin-left:8px}
+  .body{padding:22px 24px;font-size:13px;display:grid;gap:10px;line-height:1.7}
+  .pr{color:var(--acc)} .ok{color:var(--ok)} .dim{color:var(--dim)}
+  .field{display:grid;grid-template-columns:64px 1fr;gap:10px;align-items:center}
+  .field b{color:var(--dim);font-weight:400;font-size:12px}
+  .field input{background:#0b0c10;border:1px solid var(--bd);border-radius:4px;height:30px;padding:0 10px;color:var(--txt);font-family:var(--mono);font-size:13px;outline:none}
+  .field input:focus{border-color:var(--acc)}
+  .go{margin-top:6px;background:none;border:1px solid var(--acc);color:var(--acc);border-radius:4px;height:32px;font-family:var(--mono);font-size:13px;cursor:pointer;width:130px}
+  .go:hover{background:#7c83ff14}
+  /* ── 应用内：VS Code 式状态条（顶栏） ── */
+  .app{height:220px;border:1px solid var(--bd);border-radius:12px;background:var(--bg);display:flex;flex-direction:column;overflow:hidden}
+  .status{height:28px;background:#12141c;border-bottom:1px solid var(--bd);display:flex;align-items:center;padding:0 14px;gap:16px;font-size:11px}
+  .st{color:var(--dim)} .st b{color:var(--txt);font-weight:400}
+  .me{margin-left:auto;display:flex;align-items:center;gap:10px}
+  .pill{border:1px solid var(--bd);border-radius:4px;padding:2px 10px;color:var(--acc)}
+  .out{color:var(--dim);cursor:pointer;border:none;background:none;font-size:11px}
+  .work{flex:1;display:grid;place-items:center;color:#34374a;font-size:12px}
+</style>
+</head>
+<body>
+  <div>
+    <div class="tag">① 登录态 · 终端窗口（提示符 + 按键式提交）</div>
+    <div class="screen">
+      <div class="term">
+        <div class="tbar"><div class="td" style="background:#e5696f"></div><div class="td" style="background:#c9a227"></div><div class="td" style="background:#4a8f6d"></div><span>ragbase — auth</span></div>
+        <div class="body">
+          <div><span class="pr">$</span> ragbase auth login <span class="dim">--host 127.0.0.1:8900</span></div>
+          <div class="ok">✓ server online · v0.1.0</div>
+          <div class="field"><b>username</b><input value="admin"></div>
+          <div class="field"><b>password</b><input type="password" value="········"></div>
+          <div class="dim">Enter 提交 · 会话有效期 7 天 · 凭据仅存本机</div>
+          <button class="go">[ 登 录 ]</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="tag">② 应用内 · 顶栏状态条（会话/身份/退出，等宽）</div>
+    <div class="app">
+      <div class="status">
+        <span class="st">● <b>online</b> v0.1.0</span>
+        <span class="st">mode <b>agent_with_kb</b></span>
+        <span class="st">kb <b>samples</b></span>
+        <div class="me"><span class="pill">admin@ragbase</span><button class="out">[退出]</button></div>
+      </div>
+      <div class="work">— 会话工作区 —</div>
+    </div>
+  </div>
+</body>
+</html>

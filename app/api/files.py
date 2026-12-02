@@ -1,4 +1,4 @@
-"""文档摄取 API：上传/列表/删除/重新摄取。异常映射见各路由内 try/except。"""
+"""文档摄取 API：上传/列表/删除/重新摄取。M9b：resolve_kb 归属裁决 + kb 对象化调用。"""
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
@@ -9,9 +9,9 @@ from app.db.base import get_session
 from app.rag.embedder import EmbeddingError
 from app.rag.loaders import UnsupportedFormatError
 
-from app.services import kb_service as kbs      # kbs = kb_service
 from app.services import ingest_service as ing  # ing = ingest_service
-from app.services.errors import KbNotFoundError
+from app.security import Principal, get_current_user
+from app.services import scope
 
 files_router = APIRouter(prefix="/api/v1/kb/{name}/files", tags=["files"])
 
@@ -27,6 +27,7 @@ def _detail(exc: Exception) -> str:
 def upload_file(
     name: str,
     file: UploadFile,
+    user: Principal = Depends(get_current_user),
     session: Session = Depends(get_session),
     embedder=Depends(get_embedder),
     store_factory=Depends(get_store_factory),
@@ -35,12 +36,10 @@ def upload_file(
     if len(data) > get_settings().max_file_mb * 1024 * 1024:
         raise HTTPException(status_code=413, detail="文件超过大小限制")
 
+    kb = scope.resolve_kb(session, name, user)  # M9b：归属裁决（跨用户 404）
     try:
-        f = ing.create_file_record(session, name, file.filename, data)
-        kb = kbs.get_kb(session, name)
-        f = ing.ingest_file(session, kb, f, embedder=embedder, store=store_factory(name))
-    except KbNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        f = ing.create_file_record(session, kb, file.filename, data)
+        f = ing.ingest_file(session, kb, f, embedder=embedder, store=store_factory(kb.id))
     except UnsupportedFormatError as exc:
         raise HTTPException(status_code=415, detail=str(exc)) from exc
     except ValueError as exc:
@@ -52,15 +51,24 @@ def upload_file(
 
 
 @files_router.get("", response_model=list[FileOut])
-def list_files(name: str, session: Session = Depends(get_session)) -> list[FileOut]:
-    if kbs.get_kb(session, name) is None:
-        raise HTTPException(status_code=404, detail=f"知识库不存在：{name}")
-    return [FileOut.model_validate(f) for f in ing.list_files(session, name)]
+def list_files(
+    name: str,
+    user: Principal = Depends(get_current_user),
+    session: Session = Depends(get_session),
+) -> list[FileOut]:
+    kb = scope.resolve_kb(session, name, user)
+    return [FileOut.model_validate(f) for f in ing.list_files(session, kb)]
 
 
 @files_router.delete("/{file_id:int}")
-def delete_file(name: str, file_id: int, session: Session = Depends(get_session)) -> dict:
-    if not ing.delete_file(session, name, file_id):
+def delete_file(
+    name: str,
+    file_id: int,
+    user: Principal = Depends(get_current_user),
+    session: Session = Depends(get_session),
+) -> dict:
+    kb = scope.resolve_kb(session, name, user)
+    if not ing.delete_file(session, kb, file_id):
         raise HTTPException(status_code=404, detail=f"文件不存在{file_id}")
     return {"ok": True}
 
@@ -70,17 +78,17 @@ def reingest_file(
     name: str,
     file_id: int,
     body: ReingestIn | None = None,                     # body 可选
+    user: Principal = Depends(get_current_user),
     session: Session = Depends(get_session),
     embedder=Depends(get_embedder),
     store_factory=Depends(get_store_factory),
 ) -> FileOut:
+    kb = scope.resolve_kb(session, name, user)
     try:
-        f = ing.reingest_file(session, name, file_id, embedder=embedder,
-                              store=store_factory(name),
+        f = ing.reingest_file(session, kb, file_id, embedder=embedder,
+                              store=store_factory(kb.id),
                               chunk_size=body.chunk_size if body else None,
                               chunk_overlap=body.chunk_overlap if body else None)
-    except KbNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except UnsupportedFormatError as exc:
         raise HTTPException(status_code=415, detail=str(exc)) from exc
     except ValueError as exc:

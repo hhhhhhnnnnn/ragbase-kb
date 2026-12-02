@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>B · 分屏门户</title>
+<style>
+  :root{--bg:#0e0f13;--panel:#16171d;--panel2:#101118;--bd:#262836;--txt:#e8e9f0;--dim:#9aa0b5;--acc:#7c83ff;--ok:#4a8f6d}
+  *{margin:0;box-sizing:border-box;font-family:"Segoe UI",system-ui,sans-serif}
+  body{background:#0a0b0e;color:var(--txt);padding:32px;display:grid;gap:48px}
+  .tag{font-size:12px;color:var(--dim);letter-spacing:.1em}
+  /* ── 登录态：40/60 分屏 ── */
+  .screen{height:520px;border:1px solid var(--bd);border-radius:12px;display:flex;overflow:hidden}
+  .left{width:40%;background:linear-gradient(160deg,#12131a,#0c0d12);border-right:1px solid var(--bd);padding:36px;display:flex;flex-direction:column;justify-content:space-between}
+  .logo{width:44px;height:44px;border-radius:12px;background:var(--acc);color:#fff;display:grid;place-items:center;font-weight:700;font-size:20px}
+  .left h1{font-size:22px;line-height:1.35;font-weight:600}
+  .left h1 em{color:var(--acc);font-style:normal}
+  .meta{font-size:11px;color:var(--dim);display:grid;gap:6px}
+  .meta i{font-style:normal;color:var(--ok)}
+  .right{flex:1;display:grid;place-items:center;background:var(--bg)}
+  .form{width:320px;display:grid;gap:16px}
+  .form h2{font-size:17px}
+  .form p{font-size:12px;color:var(--dim);margin-top:-10px}
+  label{font-size:11px;color:var(--dim);display:block;margin-bottom:6px}
+  input{width:100%;background:var(--panel2);border:1px solid var(--bd);border-radius:8px;height:40px;padding:0 12px;color:var(--txt);font-size:13px;outline:none}
+  input:focus{border-color:var(--acc)}
+  .btn{background:var(--acc);border:none;border-radius:8px;height:40px;color:#0e0f13;font-weight:600;cursor:pointer}
+  /* ── 应用内顶栏（独立条）── */
+  .app{height:220px;border:1px solid var(--bd);border-radius:12px;background:var(--bg);display:flex;flex-direction:column;overflow:hidden}
+  .bar{height:44px;background:var(--panel2);border-bottom:1px solid var(--bd);display:flex;align-items:center;padding:0 20px;gap:14px}
+  .mark{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px}
+  .mm{width:22px;height:22px;border-radius:6px;background:var(--acc);color:#fff;display:grid;place-items:center;font-size:12px}
+  .crumb{color:var(--dim);font-size:12px} .crumb b{color:var(--txt)}
+  .who{margin-left:auto;display:flex;align-items:center;gap:12px;font-size:12px}
+  .avatar{width:24px;height:24px;border-radius:50%;background:var(--panel);border:1px solid var(--bd);display:grid;place-items:center;font-size:11px;color:var(--acc)}
+  .sep{width:1px;height:18px;background:var(--bd)}
+  .out{color:var(--dim);background:none;border:none;cursor:pointer;font-size:12px}
+  .work{flex:1;display:grid;place-items:center;color:#3a3d4d;font-size:13px}
+</style>
+</head>
+<body>
+  <div>
+    <div class="tag">① 登录态 · 左品牌区 / 右表单区（非对称门户）</div>
+    <div class="screen">
+      <div class="left">
+        <div class="logo">r</div>
+        <h1>把本地文档<br>变成<em>可对话的知识</em></h1>
+        <div class="meta"><span><i>●</i> 后端在线 · v0.1.0</span><span>RAG / Agent / MCP · 单进程工程台</span></div>
+      </div>
+      <div class="right">
+        <div class="form">
+          <h2>欢迎回来</h2>
+          <p>使用管理员分配的账号登录</p>
+          <div><label>用户名</label><input value="admin"></div>
+          <div><label>密码</label><input type="password" value="········"></div>
+          <button class="btn">进入工程台</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <div class="tag">② 应用内 · 顶栏（品牌锚 + 头像身份 + 退出）</div>
+    <div class="app">
+      <div class="bar">
+        <div class="mark"><div class="mm">r</div>ragbase</div>
+        <div class="crumb">/ 对话 / <b>samples</b></div>
+        <div class="who"><span style="color:var(--ok);font-size:11px">● 在线</span><div class="avatar">A</div><span>admin</span><div class="sep"></div><button class="out">退出</button></div>
+      </div>
+      <div class="work">— 会话工作区 —</div>
+    </div>
+  </div>
+</body>
+</html>

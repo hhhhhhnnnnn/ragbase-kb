@@ -50,6 +50,20 @@ def test_empty_tokens_yields_nothing():
     assert list(_client(StubLC(tokens=[])).stream([{"role": "user", "content": "x"}])) == []
 
 
+def test_stream_with_real_aimessagechunk_yields_text_not_repr():
+    # 真实 ChatOpenAI 流产出 AIMessageChunk 对象：str(chunk) 是 repr 不是文本
+    # （M3 接真实端点时现形的 bug 的回归钉——替身必须用真对象，纯字符串替身测不出）
+    class ChunkLC:
+        def stream(self, messages):
+            yield AIMessageChunk(content="")
+            yield AIMessageChunk(content="你")
+            yield AIMessageChunk(content="好")
+
+    out = list(_client(ChunkLC()).stream([{"role": "user", "content": "x"}]))
+    assert out == ["你", "好"]          # 空 chunk 不产出；文本是 content 不是 repr
+    assert all("additional_kwargs" not in t for t in out)
+
+
 # ---------- stream_with_tools（Task 3） ----------
 
 class _StubBound:

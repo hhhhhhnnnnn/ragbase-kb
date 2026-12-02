@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>UI1-C · 豆包式轻彩工作台</title>
+<style>
+  :root{--bg:#fbfaf7;--panel:#ffffff;--bd:#e8e4da;--txt:#2b2a26;--dim:#8a8578;--acc:#6a5cff;--ok:#3d8f6a}
+  *{margin:0;box-sizing:border-box;font-family:"Segoe UI",system-ui,sans-serif}
+  body{background:var(--bg);color:var(--txt);height:100vh;display:flex;overflow:hidden}
+  /* 折叠成图标的最窄侧栏（豆包式收起态）+ 悬浮展开 */
+  .mini{width:64px;background:#f1efe8;border-right:1px solid var(--bd);display:flex;flex-direction:column;align-items:center;gap:10px;padding:14px 0}
+  .mm{width:34px;height:34px;border-radius:10px;background:var(--acc);color:#fff;display:grid;place-items:center;font-weight:700}
+  .mi{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;font-size:16px;color:var(--dim);cursor:pointer;background:none;border:none}
+  .mi.on{background:#5b62e8;color:#fff;box-shadow:0 4px 12px #5b62e844}
+  .mi.new{border:1px dashed var(--dim)}
+  .me3{margin-top:auto;width:34px;height:34px;border-radius:50%;background:#fff;border:1px solid var(--bd);display:grid;place-items:center;font-size:11px;color:var(--acc)}
+  /* 主栏 */
+  .main{flex:1;display:flex;flex-direction:column;min-width:0}
+  .top{height:52px;display:flex;align-items:center;padding:0 24px;gap:10px}
+  .ttl{font-size:16px;font-weight:700}
+  .pill2{font-size:11px;color:#6a5cff;background:#6a5cff14;border-radius:999px;padding:4px 10px}
+  .q{margin-left:auto;font-size:11px;color:var(--ok)}
+  .flow{flex:1;overflow-y:auto;display:flex;justify-content:center}
+  .col{width:min(760px,94%);padding:10px 0;display:grid;gap:18px;align-content:start}
+  /* 用户消息：右侧轻彩气泡 */
+  .u{justify-self:end;max-width:76%;background:#5b62e8;color:#fff;border-radius:16px 16px 4px 16px;padding:10px 15px;font-size:13.5px}
+  /* 助手：无气泡 + 建议条 */
+  .a{font-size:13.5px;line-height:1.78}
+  .ahead{display:flex;gap:8px;align-items:center;margin-bottom:6px}
+  .aav{width:24px;height:24px;border-radius:50%;background:var(--acc);color:#fff;display:grid;place-items:center;font-size:11px}
+  .cards{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+  .card{background:var(--panel);border:1px solid var(--bd);border-radius:12px;padding:10px 12px;font-size:12px}
+  .card .h{color:var(--dim);font-size:11px;margin-bottom:4px}
+  .card b{font-size:12.5px}
+  .suggest{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+  .sug{font-size:12px;border:1px solid var(--bd);background:#fff;border-radius:999px;padding:6px 12px;color:var(--acc);cursor:pointer}
+  /* 底部大胶囊输入框（豆包式圆角 + 内嵌模式切换 + 彩色发送） */
+  .composer{padding:10px 0 20px;display:flex;justify-content:center}
+  .big{width:min(760px,94%);background:var(--panel);border:1px solid var(--bd);border-radius:20px;padding:14px 16px;box-shadow:0 10px 32px #d8d2c455}
+  .big textarea{width:100%;border:none;outline:none;resize:none;font-size:14px;height:44px;background:none;color:var(--txt)}
+  .bb{display:flex;align-items:center;gap:10px;margin-top:8px}
+  .mchip{font-size:11px;color:var(--dim);border:1px solid var(--bd);border-radius:999px;padding:5px 12px;cursor:pointer}
+  .mchip.on{color:#fff;background:var(--acc);border-color:var(--acc)}
+  .send{margin-left:auto;width:38px;height:38px;border-radius:12px;background:#5b62e8;color:#fff;border:none;cursor:pointer;font-size:15px}
+</style>
+</head>
+<body>
+  <div class="mini">
+    <div class="mm">r</div>
+    <button class="mi new">＋</button>
+    <button class="mi on">💬</button>
+    <button class="mi">📚</button>
+    <button class="mi">🔌</button>
+    <div class="me3">A</div>
+  </div>
+  <div class="main">
+    <div class="top"><span class="ttl">Kafka 分区机制是什么</span><span class="pill2">agent_with_kb · 检索 3 条</span><span class="q">● 已连接</span></div>
+    <div class="flow"><div class="col">
+      <div class="u">Kafka 的分区机制是什么？消费者是怎么分配分区的？</div>
+      <div class="a">
+        <div class="ahead"><div class="aav">r</div><span style="font-size:12px;color:var(--dim)">ragbase · 已检索 3 条引用</span></div>
+        Kafka 把每个主题切分为多个<strong>分区</strong>——并行度与消息顺序性的基本单位…
+        <div class="cards">
+          <div class="card"><div class="h">📄 kafka-架构.pdf · p12</div><b>分区 = 并行与顺序单位</b><br>同一分区内的消息严格有序…</div>
+          <div class="card"><div class="h">🌐 tavily · web</div><b>Consumer Group 分配策略</b><br>Range / RoundRobin / Sticky…</div>
+        </div>
+        <div class="suggest"><span class="sug">→ 消费者扩容会怎样？</span><span class="sug">→ 分区数怎么定？</span></div>
+      </div>
+      <div class="u">那消费者扩容了呢？</div>
+      <div class="a"><div class="ahead"><div class="aav">r</div><span style="font-size:12px;color:var(--dim)">ragbase</span></div>触发<strong>再均衡（Rebalance）</strong>…</div>
+    </div></div>
+    <div class="composer"><div class="big">
+      <textarea placeholder="给 ragbase 发送消息…"></textarea>
+      <div class="bb"><span class="mchip on">agent_with_kb</span><span class="mchip">rag</span><span class="mchip">agent</span><span class="mchip">📚 samples</span><button class="send">↑</button></div>
+    </div></div>
+  </div>
+</body>
+</html>

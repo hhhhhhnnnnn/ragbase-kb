@@ -11,11 +11,12 @@ from app.services.errors import McpExistsError
 _FIELD_MAP = {"args": "args_json", "env": "env_json", "headers": "headers_json"}
 
 
-def create_mcp_connection(session: Session, data: McpConnectionCreate) -> MCPConnection:
+def create_mcp_connection(session: Session, data: McpConnectionCreate, user_id: int = 0) -> MCPConnection:
     if get_mcp_connection_by_name(session, data.server_name) is not None:
         raise McpExistsError(f"MCP 连接已存在: {data.server_name}")
     conn = MCPConnection(
         server_name=data.server_name,
+        user_id=user_id,  # 创建者（admin 托管共享连接）
         transport=data.transport,
         command=data.command,
         args_json=data.args,

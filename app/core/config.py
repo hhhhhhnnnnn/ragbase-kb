@@ -53,6 +53,14 @@ class Settings(BaseSettings):
     default_embed_model: str = "bge-large-zh-v1.5"
     api_host: str = "127.0.0.1"
     api_port: int = 8900
+    api_token: str = ""
+    """M7 极简鉴权的访问令牌；空 = 鉴权关闭（本地开发）。生产部署必设强随机值，
+    环境变量 RAGBASE_API_TOKEN 优先于本文件；轮换后需重启进程生效。"""
+    jwt_secret: str = ""
+    """M9 JWT 签名密钥；空 = 每次启动随机生成（重启后全部会话失效）并告警。生产必设强随机值，
+    环境变量 RAGBASE_JWT_SECRET 优先。"""
+    session_expire_days: int = 7
+    """M9 登录会话（JWT）有效期（天）。"""
 
     # ── M2 摄取流水线 ──
     embedding_base_url: str = "https://embed.example.com/v1"

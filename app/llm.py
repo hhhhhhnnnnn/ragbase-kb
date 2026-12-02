@@ -53,7 +53,9 @@ class OpenAIChatClient:
     def stream(self, messages: list[dict]) -> Iterator[str]:
         try:
             for chunk in self._lc.stream(_to_lc_messages(messages)):
-                text = str(chunk)  # AIMessageChunk → content 字符串；替身纯字符串同型
+                # 真实 ChatOpenAI 产出 AIMessageChunk：str(chunk) 是 repr 不是文本！
+                # （M3 潜伏 bug，接真实端点才现形；.text 才是 content）。替身纯字符串直用。
+                text = chunk if isinstance(chunk, str) else chunk.text
                 if text:
                     yield text
         except Exception as exc:  # langchain/openai 底层异常统一收敛

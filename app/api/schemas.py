@@ -55,6 +55,14 @@ class ConversationCreate(BaseModel):
     title: str = ""
 
 
+class ConversationUpdate(BaseModel):
+    # 会话绑定知识库变更：提供 kb_name = 换绑/绑定（必须已存在，否则 404）；
+    # 显式 null = 解绑（闲聊）；缺省 = 不变。extra=forbid：其余字段 → 422
+    model_config = ConfigDict(extra="forbid")
+
+    kb_name: str | None = None
+
+
 class ConversationOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -134,6 +142,19 @@ class McpConnectionOut(BaseModel):
     headers_json: dict | None
     env_json: dict | None
     cwd: str | None
+    timeout: int
+    enabled: bool
+    description: str | None
+
+
+class McpConnectionPublic(BaseModel):
+    """普通用户的连接视图（终审 Critical#1）：只暴露"可用性"字段，
+    env/headers/command/args/url/cwd 等凭据面一律不出 API。运行时仍直读 DB 行，不受影响。"""
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    server_name: str
+    transport: str
     timeout: int
     enabled: bool
     description: str | None
