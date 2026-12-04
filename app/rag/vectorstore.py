@@ -1,0 +1,70 @@
+"""FAISS 向量库封装：IndexIDMap2(IndexFlatL2)，向量 id = kb_chunk 主键 id。"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import faiss
+import numpy as np
+
+
+class FaissVectorStore:
+    INDEX_FILE = "index.faiss"
+
+    def __init__(self, kb_dir: Path):
+        self.kb_dir = Path(kb_dir)
+        self.kb_dir.mkdir(parents=True, exist_ok=True)  # 目录不存在则创建（计划合同）
+        self.index_path = self.kb_dir / self.INDEX_FILE
+        self.index: faiss.Index | None = None
+        if self.index_path.exists():
+            self.index = faiss.read_index(str(self.index_path))  # str() 兼容 C 绑定
+
+    @property
+    def dim(self) -> int | None:
+        return self.index.d if self.index is not None else None
+
+    def add(self, items: list[tuple[int, list[float]]]) -> None:
+        if not items:
+            return
+        ids = np.asarray([i for i, _ in items], dtype="int64")      # faiss 硬性要求 int64
+        vecs = np.asarray([v for _, v in items], dtype="float32")   # faiss 硬性要求 float32
+        if self.index is None:
+            self.index = faiss.IndexIDMap2(faiss.IndexFlatL2(vecs.shape[1]))
+        if vecs.shape[1] != self.index.d:
+            raise ValueError(f"向量维度({vecs.shape[1]})与索引维度({self.index.d})不一致")
+        self.index.add_with_ids(vecs, ids)
+
+    def search(
+        self,
+        query: list[float],
+        top_k: int = 5,
+        score_threshold: float | None = None,
+    ) -> list[tuple[int, float]]:
+        if self.index is None or self.index.ntotal == 0:
+            return []
+        q = np.asarray(query, dtype="float32").reshape(1, -1)
+        if q.shape[1] != self.index.d:
+            raise ValueError(f"查询维度({q.shape[1]})与索引维度({self.index.d})不一致")
+        k = min(top_k, int(self.index.ntotal))
+        scores, ids = self.index.search(q, k)
+        results: list[tuple[int, float]] = []
+        for score, i in zip(scores[0], ids[0]):
+            if int(i) == -1:  # 结果不足 k 时 faiss 用 -1 填充
+                continue
+            score = float(score)
+            if score_threshold is not None and score > score_threshold:
+                continue  # score=L2 距离，越小越相关；超阈值即不相关，丢弃
+            results.append((int(i), score))
+        return results
+
+    def remove_ids(self, ids: list[int]) -> None:
+        if self.index is None or not ids:
+            return
+        self.index.remove_ids(np.asarray(ids, dtype="int64"))
+
+    def save(self) -> None:
+        if self.index is None:
+            return  # 从未 add 过，磁盘上也本无文件
+        tmp = self.index_path.with_suffix(".faiss.tmp")
+        faiss.write_index(self.index, str(tmp))  # 先写临时文件
+        os.replace(tmp, self.index_path)         # 同卷原子替换，防半写文件
