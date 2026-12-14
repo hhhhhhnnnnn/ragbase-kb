@@ -1,0 +1,34 @@
+/*
+ * The app shell's React pages (src/app-pages), loaded with them; tokens only.
+ * A row's action menu shows on hover, keyboard focus and selection with a
+ * pointer; touch screens always see it.
+ */
+@media (hover: hover) {
+  [data-aiui-app-page] tr:not(:hover):not(:focus-within):not([aria-selected='true']) .aiui-row-menu:not([aria-expanded='true']) {
+    opacity: 0;
+  }
+}
+
+/* A loading skeleton fills the list area itself, not the dashed empty box. */
+[data-aiui-app-page] .aiui-tpl-empty:has(> [data-aiui-skeleton]) {
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* On a phone: a drill-in page (Agents, Cron) lets an open panel replace the toolbar and list (Close goes
+   back); a list + detail page (Knowledge, data-drill) lets the selected row's detail replace the
+   strip, toolbar and list, with a back control. */
+@media (max-width: 767px) {
+  [data-aiui-app-page][data-drill-in] .aiui-tpl-list:has(.aiui-tpl-detail) :is(.aiui-tpl-toolbar, .aiui-tpl-list-main) {
+    display: none;
+  }
+  [data-aiui-app-page][data-drill-in] .aiui-tpl-detail { border-top: 0; }
+  [data-aiui-app-page][data-drill] :is([data-aiui-strip], .aiui-tpl-toolbar, .aiui-tpl-list-main) {
+    display: none;
+  }
+  [data-aiui-app-page][data-drill] .aiui-tpl-detail {
+    border-top: 0;
+  }
+}

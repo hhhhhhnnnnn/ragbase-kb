@@ -92,3 +92,45 @@ def test_kb_file_error_msg_column(session):
 
     got=session.execute(select(KBFile)).scalar_one()
     assert got.error_msg == "boom"
+
+
+def test_list_kbs_admin_sees_own_and_hosted_only(session):
+    # 设计 §4.1-6（用户裁定 a）：admin 列表与 resolve_kb 同规则 = 自己的 + 0 托管；
+    # 消除"列表可见、按名操作 404"与同名歧义
+    from app.security import Principal
+
+    session.add(KB(name="hosted", description="", embed_model="e", user_id=0))
+    session.add(KB(name="mine", description="", embed_model="e", user_id=2))
+    session.add(KB(name="bobs", description="", embed_model="e", user_id=1))
+    session.commit()
+    admin = [k.name for k in kbs.list_kbs(session, Principal(id=2, username="a", is_admin=True))]
+    assert sorted(admin) == ["hosted", "mine"]
+    bob = [k.name for k in kbs.list_kbs(session, Principal(id=1, username="b", is_admin=False))]
+    assert bob == ["bobs"]
+
+
+def test_list_kbs_admin_same_name_own_shadows_hosted(session):
+    # 终审 I1：同名"自有+托管"并存时，按名操作固定命中自有库——列表必须去重
+    # （隐藏被遮蔽的托管行），否则出现可见但永远打不开的重复行。
+    from app.security import Principal
+
+    session.add(KB(name="shared", description="hosted", embed_model="e", user_id=0))
+    session.add(KB(name="shared", description="own", embed_model="e", user_id=2))
+    session.commit()
+    admin = kbs.list_kbs(session, Principal(id=2, username="a", is_admin=True))
+    assert [k.description for k in admin] == ["own"], "被自有库遮蔽的托管行不得出现在列表"
+
+
+def test_create_kb_admin_cannot_shadow_hosted_same_name(session):
+    # 终审 I1：admin 建库若与既有托管库同名 → 拒绝（409 语义），防静默遮蔽
+    import pytest as _pytest
+
+    from app.security import Principal
+
+    session.add(KB(name="shared", description="", embed_model="e", user_id=0))
+    session.commit()
+    with _pytest.raises(KbExistsError):
+        kbs.create_kb(session, name="shared", description="d", embed_model="e", user_id=2)
+    # 托管者自己（user_id=0）重名仍走常规重名路径
+    with _pytest.raises(KbExistsError):
+        kbs.create_kb(session, name="shared", description="d", embed_model="e", user_id=0)

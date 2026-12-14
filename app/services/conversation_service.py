@@ -48,29 +48,33 @@ def get_messages(session: Session, cid: int) -> list[Message] | None:
     ).all())
 
 
-def delete_conversation(session: Session, cid: int) -> bool:
+async def delete_conversation(session: Session, cid: int) -> bool:
     conv = get_conversation(session, cid)
     if conv is None:
         return False
     session.execute(delete(Message).where(Message.conversation_id == cid))  # 先删子（消息）
     session.delete(conv)  # 再删父（会话）
     session.commit()      # 单事务单提交
-    _try_delete_thread(cid)  # 尽力清检查点（真相源裁定 4：API 不在/失败只记日志）
+    await _try_delete_thread(cid)  # 尽力清检查点（真相源裁定 4：API 不在/失败只记日志）
     return True
 
 
-def _try_delete_thread(cid: int) -> None:
-    """删会话后尽力清理 SqliteSaver 检查点（thread_id=conversation.id）。"""
+async def _try_delete_thread(cid: int) -> None:
+    """删会话后尽力清理检查点（thread_id=conversation.id）。
+
+    checkpointer 为 AsyncSqliteSaver（M10b-2）——必须走 async API：
+    优先 adelete_thread；API 缺失/失败只记日志（真相源裁定 4，尽力清理）。"""
     try:
         from loguru import logger
 
         from app.agent.graph import get_checkpointer
 
-        fn = getattr(get_checkpointer(), "delete_thread", None)
+        ckpt = get_checkpointer()
+        fn = getattr(ckpt, "adelete_thread", None)
         if fn is None:
-            logger.warning("checkpointer 无 delete_thread API，跳过检查点清理")
+            logger.warning("checkpointer 无 adelete_thread API，跳过检查点清理")
             return
-        fn(str(cid))
+        await fn(str(cid))
     except Exception as exc:
         from loguru import logger
 

@@ -579,3 +579,104 @@ body {
   font-size: 12.5px;
   cursor: pointer;
 }
+
+/* ── M10b-5 方向 C 审批卡（关口：守门白卡 + 实底主按钮） ── */
+.approval-card {
+  align-self: flex-start;
+  width: min(88%, 640px);
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px 18px;
+  box-shadow: var(--shadow);
+}
+.approval-card .gate-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.approval-card .shield {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--accent-dim);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.approval-card .t1 {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+.approval-card .t2 {
+  font-size: 12px;
+  color: var(--text-mid);
+  margin-top: 1px;
+}
+.approval-card .tool-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 13px 0 0;
+  font-family: var(--mono);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--accent-strong);
+}
+.approval-card .tool-chip::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.approval-card .args {
+  background: var(--bg-list);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 6px 0 0;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--text-main);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.approval-card .verdict {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+}
+.approval-card .btn-ok {
+  background: var(--accent);
+  color: #ffffff;
+  border: none;
+  cursor: pointer;
+  font-size: 13.5px;
+  font-weight: 600;
+  padding: 9px 26px;
+  border-radius: 8px;
+}
+.approval-card .btn-ok:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.approval-card .btn-no {
+  background: var(--bg-panel);
+  color: var(--text-mid);
+  cursor: pointer;
+  border: 1px solid var(--border-strong);
+  font-size: 13.5px;
+  padding: 9px 22px;
+  border-radius: 8px;
+}
+.approval-card .btn-no:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.approval-card .foot {
+  font-size: 11px;
+  color: var(--text-mid);
+  margin-top: 10px;
+}

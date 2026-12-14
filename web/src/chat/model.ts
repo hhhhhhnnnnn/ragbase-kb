@@ -16,6 +16,13 @@ export type ToolCall = {
   result?: string
 }
 
+/** M10b-5：approval_required 帧携带的待审批工具调用（后端 payload.calls） */
+export type ApprovalCall = {
+  name: string
+  arguments: Record<string, unknown>
+  id?: string
+}
+
 export type StreamWarning = { server: string; detail: string }
 
 export type ChatMessage = {
@@ -26,6 +33,8 @@ export type ChatMessage = {
   warnings?: StreamWarning[]
   noHit?: boolean
   error?: string
+  /** M10b-5：approval_required 挂起的待审批卡（裁决发起 resume 时经 clearApproval 清掉） */
+  pendingApproval?: ApprovalCall[] | null
   /** done 后到达的一切事件被忽略（RF#4） */
   _done?: boolean
 }
@@ -70,6 +79,14 @@ export function reduceEvent(cur: ChatMessage, ev: Ev): ChatMessage {
     }
     case 'error':
       return { ...cur, error: String(d.detail ?? '未知错误') }
+    case 'approval_required':
+      // M10b-3/4 帧序：approval_required + done(pending_approval) 后即断流——
+      // 卡挂到当前气泡上并按 done 收尾（resume 流经 clearApproval 清卡后续跑）
+      return {
+        ...cur,
+        pendingApproval: Array.isArray(d.calls) ? (d.calls as ApprovalCall[]) : [],
+        _done: true,
+      }
     case 'done':
       return { ...cur, _done: true }
     default:
@@ -96,4 +113,13 @@ export function fromHistory(rows: HistoryRow[]): ChatMessage[] {
     }
     return msg
   })
+}
+
+/** M10b-5：用户发起裁决（resume）时清掉待审卡——同时重开消息流：
+ * approval_required 曾按 done 收尾（RF#4 会忽略迟到事件），resume 的事件必须
+ * 继续折叠进同一条消息（单气泡），故 _done 一并复位。 */
+export function clearApproval(cur: ChatMessage): ChatMessage {
+  return cur.pendingApproval == null && !cur._done
+    ? cur
+    : { ...cur, pendingApproval: null, _done: false }
 }

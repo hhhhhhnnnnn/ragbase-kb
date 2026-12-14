@@ -31,6 +31,9 @@ def _run_cli(args: list[str], input_text: str | None = None):
 @pytest.fixture()
 def _fresh_root(tmp_path, monkeypatch):
     monkeypatch.setenv("RAGBASE_ROOT", str(tmp_path))
+    # PG 切换后 ROOT config.yaml 指向 PostgreSQL——CLI 子进程（cwd=root）会读到它，
+    # 把账号写进真实 PG 库。环境变量优先级高于配置文件：显式压回 sqlite 保持密闭。
+    monkeypatch.setenv("RAGBASE_DATABASE_URL", "sqlite:///./data/ragbase.db")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()

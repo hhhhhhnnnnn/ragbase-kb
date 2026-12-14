@@ -33,6 +33,18 @@ def _resolve_database_url() -> str:
     return url
 
 
+def database_conninfo() -> Optional[str]:
+    """PG 数据层（plan Task 1）：psycopg 直连 DSN——`postgresql+psycopg://` 剥成
+    `postgresql://`，其余 pg URL 原样；sqlite 返回 None（检查点无 PG 通道）。
+    URL 里的用户/密码要求配置侧已 URL 编码，此处不做二次编码。"""
+    url = _resolve_database_url()
+    if url.startswith("postgresql+psycopg://"):
+        return "postgresql://" + url[len("postgresql+psycopg://"):]
+    if url.startswith("postgresql"):
+        return url
+    return None
+
+
 def get_engine() -> Engine:
     """按解析后的 URL 缓存 engine——同进程多 URL（测试 tmp root）互不串扰，真实应用单 URL 单 engine。"""
     global _engine, _engine_url
@@ -41,6 +53,8 @@ def get_engine() -> Engine:
         kwargs = {}
         if url.startswith("sqlite"):
             kwargs["connect_args"] = {"check_same_thread": False}
+        elif url.startswith("postgresql"):
+            kwargs["pool_pre_ping"] = True  # 产品级：断连自愈
         _engine = create_engine(url, **kwargs)
         _engine_url = url
     return _engine

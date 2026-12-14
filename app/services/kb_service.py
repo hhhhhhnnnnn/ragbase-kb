@@ -5,7 +5,7 @@ import re
 import shutil
 from typing import Optional
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -24,6 +24,10 @@ def create_kb(session: Session, *, name: str, description: str, embed_model: str
         raise KbExistsError(f"知识库已存在: {name}")
     if name.lower() in _RESERVED or len(name)>50:
         raise ValueError(f"保留知识库名：{name}")
+    # 终审 I1：admin 建与既有托管库同名的自有库会静默遮蔽它（按名操作优先自有）
+    # → 拒绝（KbExistsError → 路由 409）。托管者自己（user_id=0）走上方常规重名。
+    if user_id != 0 and session.scalar(select(KB).where(KB.name == name, KB.user_id == 0)) is not None:
+        raise KbExistsError(f"知识库已存在（同名托管库）: {name}")
     kb = KB(name=name, description=description, embed_model=embed_model, user_id=user_id)
     session.add(kb)
     try:
@@ -41,9 +45,28 @@ def get_kb(session: Session, name: str) -> Optional[KB]:
 
 def list_kbs(session: Session, principal=None) -> list[KB]:
     rows = list(session.scalars(select(KB)).all())
-    if principal is None or principal.is_admin:
+    if principal is None:
         return rows
+    if principal.is_admin:
+        # 与 resolve_kb 同规则（设计 §4.1-6，用户裁定 a）：admin = 自己的 + 0 托管；
+        # 终审 I1：同名时自有库遮蔽托管库（按名操作优先自有）→ 列表剔除被遮蔽行
+        own_names = {r.name for r in rows if r.user_id == principal.id}
+        return [r for r in rows if r.user_id == principal.id
+                or (r.user_id == 0 and r.name not in own_names)]
     return [r for r in rows if r.user_id == principal.id]
+
+
+def file_counts(session: Session, kb_ids) -> dict[int, int]:
+    """kb_id → 文档数（一条 group by；路由组装 KbOut.file_count 用，避免 N+1）。"""
+    ids = list(dict.fromkeys(kb_ids))
+    if not ids:
+        return {}
+    rows = session.execute(
+        select(KBFile.kb_id, func.count(KBFile.id))
+        .where(KBFile.kb_id.in_(ids))
+        .group_by(KBFile.kb_id)
+    ).all()
+    return {kb_id: n for kb_id, n in rows}
 
 
 def update_kb_obj(session: Session, kb: KB, *, description: str) -> KB:
@@ -62,6 +85,8 @@ def delete_kb_obj(session: Session, kb: KB) -> None:
     import shutil
 
     from app.core.config import get_settings as _gs
-    for d in (_gs().vectorstores_dir / str(kb.id), _gs().vectorstores_dir / kb.name):
+    # 新旧两种向量目录布局 + 上传目录一并清除（前端确认文案"文档与索引一并删除"由此成立）
+    for d in (_gs().vectorstores_dir / str(kb.id), _gs().vectorstores_dir / kb.name,
+              _gs().uploads_dir / str(kb.id)):
         if d.exists():
             shutil.rmtree(d, ignore_errors=True)

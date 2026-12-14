@@ -15,3 +15,7 @@ web/vite.config.d.ts
 
 web/tsconfig.tsbuildinfo
 web/tsconfig.node.tsbuildinfo
+
+# M10c(aiui)：前端源码副本的依赖与构建产物（源码 ui/praisonai-ui-frontend/ 入库）
+ui/praisonai-ui-frontend/node_modules/
+app/aiui_static/

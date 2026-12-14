@@ -19,7 +19,7 @@
 
 ## 安装
 
-要求 Python ≥3.10,<3.13。
+要求 Python ≥3.10,<3.13。**工具审批（M10b interrupt）依赖 langgraph 的 async 上下文语义，运行时建议 Python 3.12**（≥3.11）。
 
 ```bash
 python -m venv .venv
@@ -39,7 +39,8 @@ pip install -e ".[dev]"
 | `default_embed_model` | `bge-large-zh-v1.5` | 新建知识库的默认 Embedding 模型 |
 | `api_host` | `127.0.0.1` | API 绑定地址 |
 | `api_port` | `8900` | API 端口 |
-| `api_token` | 空 | **admin 主密钥**（脚本/自动化旁路，映射 admin 身份）；空 = 关闭鉴权（本地开发）；环境变量 `RAGBASE_API_TOKEN` 优先，轮换后需重启 |
+| `api_token` | 空 | **admin 主密钥**（脚本/自动化旁路，映射 admin 身份）；空 = 关闭鉴权（本地开发）；环境变量 `RAGBASE_API_TOKEN` 优先，轮换后需重启。M10c(aiui)：配置后随启动页注入前端（免登录通道，等价无鉴权，仅限内网） |
+| `web_mount` | `false` | `true` = 整卷回滚旧 web/ 前端（aiui 下线，`/` 出旧 UI、深链 404、契约路由仍 JSON）；默认 aiui 完全替代 |
 | `jwt_secret` | 空 | M9 JWT 签名密钥；**空 = 每次启动随机生成**（重启后全部登录态失效）并告警；生产必设强随机值 |
 | `session_expire_days` | `7` | 登录会话（JWT）有效期（天） |
 | `embedding_base_url` | `https://embed.example.com/v1` | OpenAI 兼容 Embedding API 地址 |
@@ -63,6 +64,7 @@ pip install -e ".[dev]"
 | `agent_max_rounds` | `8` | Agent 工具循环最大轮数，耗尽后强制无工具收尾 |
 | `memory_compress_threshold` | `1200` | 历史窗口 token 估算（count_tokens_approximately）超过该值 → 更早轮次压缩为会话摘要 |
 | `memory_keep_messages` | `6` | 压缩时保留的最近消息条数（≈3 轮），其余进摘要 |
+| `approval_tools` | `[]` | M10b 工具审批名单；名单内工具调用先暂停待审（前端审批卡批准/拒绝），默认空 = 不触发 |
 
 > 鉴权与多用户：`api_token` = admin 主密钥。交互用户走 `POST /api/v1/auth/login`（用户名+密码 → JWT）；首个 admin 由 `python -m app.cli create-admin <用户名>` 引导创建，其余用户由 admin 经 `POST /api/v1/users` 管理。普通用户只见自己的知识库/会话（KB 名寻址：自己 → admin 托管 → 404 不暴露存在性）；MCP 连接为 admin 托管的共享资源（普通用户只读可用且凭据面脱敏）。`/health`、静态页面与 `/docs` 不在鉴权范围内。所有 `/api/*` 的 curl 示例都要加请求头 `-H "Authorization: Bearer <token>"`。
 
@@ -132,13 +134,25 @@ SSE 事件契约（与 v1 逐字段兼容，前端零改动）：
 | `delta` | `{"text": "<增量文本>"}` | LLM 增量输出，可多帧 |
 | `tool_call` | `{"name": "...", "args": {...}}` | Agent 决定调用某工具（agent / agent_with_kb） |
 | `tool_result` | `{"name": "...", "result": "..."}` | 工具执行结果（截断 500 字符）；失败也以文本返回 |
+| `approval_required` | `{"calls": [{"name", "args"}], "conversation_id"}` | M10b：审批名单内工具调用 → 暂停待审出审批卡；本轮不落库，经 `POST /api/v1/chat/resume` 裁决续跑 |
 | `mcp_warning` | `{"server": "...", "detail": "..."}` | 某 enabled MCP server 连接失败被跳过；非致命 |
 | `error` | `{"detail": "..."}` | 失败；已生成的部分回答已落库 |
-| `done` | `{"message_id": id 或 null}` | 恒为最后一帧；空回答不落库（null） |
+| `done` | `{"message_id": id 或 null}` | 恒为最后一帧；空回答不落库（null）；审批暂停时带 `"pending_approval": true` 且 message_id 为 null |
 
 **会话记忆（v2 新增）**：同会话多轮上下文自动进入模型（最近窗口由 message 表装配）；历史 token 估算超 `memory_compress_threshold` 时更早轮次自动压缩为 `conversation.summary` 注入 system——**message 行永不删除**，删会话同时尽力清理检查点。
 
 内置工具：`get_current_time` / `calculator`（ast 白名单安全算术）/ `web_search`（Tavily，key 为空返回「未配置」文本）。工具循环最多 `agent_max_rounds` 轮，耗尽后强制「不再调用工具」直答一轮；调用序列落库 `tool_calls_json`。
+
+**工具审批（M10b）**：配置 `approval_tools: ["web_search", ...]` 后，名单内工具的调用先暂停待审——消息流内出现「需要你的批准」卡（工具名 + JSON 参数 + 批准/拒绝）。批准=工具真实执行、结果回灌模型继续作答；拒绝=模型收到拒绝文本后作答。裁决经 `POST /api/v1/chat/resume` 续跑同一轮（assistant 单行落库）。待审轮仅在前端流内存活：刷新页面即放弃该轮（发起新一轮同样自动作废）。默认 `[]` 行为与 v1 一致。
+
+## AIUI 前端（M10c，默认界面）
+
+默认前端为 **PraisonAIUI**（React 19 + Vite 7，源码 `ui/praisonai-ui-frontend/`，MIT），经 `app/aiui/` 网关包接入：`POST /run` 直接调用既有 chat 路由函数并把 v1 SSE 帧翻译为 aiui wire 事件；会话桥接（前端 UUID ↔ 会话 id，`aiui_session_map` 表）；静态产物由 SPA 注入伺服（`app/aiui_static/`，gitignore）。旧 `web/` 前端默认下线（`web_mount: false`）；设 `true` 整卷回滚（`/` 出旧 UI、深链 404、契约路由仍 JSON 可用）。
+
+- **免登录通道**：`api_token` 配置后随启动 HTML 注入前端 token 存储（sessionStorage）——等价于无鉴权，**仅限 localhost/内网部署**；不配置则前端 `/api/*` 契约全部 401。非 `/api` 的破坏性路由（`/run`、`/sessions*`）同样要求 Bearer。
+- **构建同步**：`python scripts/sync_aiui_ui.py`（前端 `npm ci --ignore-scripts` 需 Node 22+；代理拦截 GitHub 直链包时加 `NODE_OPTIONS=--use-system-ca`）；`--copy-only` 跳过构建只复制 dist。
+- **P0 边界**（P1 路线见计划文档）：审批名单内工具在 aiui 通道只出可见暂停提示（SSE 单向无审批应答，闭环 = P1 WS）；聊天附件字段被忽略（上传走 KB 摄取 API）；会话改名/消息反馈为 200 no-op；引用来源显示文件名 chip（无文件预览端点，不可点击）。
+- **会话语义**：aiui 会话均为不绑知识库（选「知识库问答」agent 时检索空库）；从旧前端创建的会话在列表可见，点开后续聊直接延续原会话。
 
 ## MCP 工具生态
 

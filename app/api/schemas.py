@@ -10,7 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 class KbCreate(BaseModel):
     name: str = Field(pattern=r"^[\w-]+$", min_length=1, max_length=100)
     description: str = ""
-    embed_model: str = Field(min_length=1)
+    # 缺省 = 服务端 default_embed_model（嵌入模型是部署配置，不对用户暴露选择）
+    embed_model: str = ""
 
 
 class KbUpdate(BaseModel):
@@ -18,6 +19,14 @@ class KbUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     description: str
+
+
+class KbSearchIn(BaseModel):
+    # 库内检索（页面搜索框）：query 必填非空；top_k 可选覆盖 settings.chat_top_k
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(min_length=1)
+    top_k: int | None = None
 
 
 class KbOut(BaseModel):
@@ -28,6 +37,8 @@ class KbOut(BaseModel):
     description: str
     embed_model: str
     create_time: datetime
+    # 路由层聚合填充（service.file_counts）；model_validate 后赋值
+    file_count: int = 0
 
 
 class FileOut(BaseModel):
@@ -158,3 +169,7 @@ class McpConnectionPublic(BaseModel):
     timeout: int
     enabled: bool
     description: str | None
+
+class ResumeIn(BaseModel):
+    conversation_id: int
+    decision: Literal["approve","reject"] # 非法值->422(pydantic)

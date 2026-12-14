@@ -55,7 +55,18 @@ class Settings(BaseSettings):
     api_port: int = 8900
     api_token: str = ""
     """M7 极简鉴权的访问令牌；空 = 鉴权关闭（本地开发）。生产部署必设强随机值，
-    环境变量 RAGBASE_API_TOKEN 优先于本文件；轮换后需重启进程生效。"""
+    环境变量 RAGBASE_API_TOKEN 优先于本文件；轮换后需重启进程生效。
+    M10c(aiui)：配置后启动 HTML 把它注入前端 token 存储（PraisonAIUI 免登录通道，
+    等价无鉴权，仅限 localhost/内网）；前端 /api/* 契约靠它通过全局守卫。"""
+    web_mount: bool = False
+    """终审 I2 裁定：True = 整卷回滚旧 web/ 前端——mount "/" 注册在 aiui SPA 兜底
+    之前，未匹配 GET 全部由旧前端接管（aiui 契约路由不受影响）；False（默认）=
+    aiui 前端完全替代。两前端同屏并存不可行（旧前端资产是绝对路径 /assets，与
+    aiui 资产前缀冲突）。"""
+    attachment_max_mb: int = 10
+    """P1 聊天附件单文件体积上限（MB），超出 413。"""
+    attachment_max_chars: int = 8000
+    """P1 附件内容注入上下文的总截断字符数（注入面收敛）。"""
     jwt_secret: str = ""
     """M9 JWT 签名密钥；空 = 每次启动随机生成（重启后全部会话失效）并告警。生产必设强随机值，
     环境变量 RAGBASE_JWT_SECRET 优先。"""
@@ -103,10 +114,11 @@ class Settings(BaseSettings):
     memory_keep_messages: int = 6
     """压缩时保留的最近消息条数（≈3 轮），其余进摘要。"""
 
-    # ——M10b 审批挂载点（设计裁定 2）——
+    # ——M10b 工具审批（interrupt 审批，设计裁定 2）——
     approval_tools: list[str] = []
-    """v2 默认空 = 无审批（行为与 v1 一致）。列出的工具调用被拒绝即跳过（改走无工具
-    收尾）；M10b 接入 interrupt 审批后，此处成为"调用前需用户裁决"的工具名单。"""
+    """M10b 审批名单（默认空 = 无审批，行为与 v1 一致）。名单内工具的调用触发
+    LangGraph interrupt 暂停待审：前端出审批卡，批准=工具真实执行并回灌结果继续
+    作答，拒绝=模型收到拒绝文本；裁决经 POST /api/v1/chat/resume 续跑同一轮。"""
 
 
     @property

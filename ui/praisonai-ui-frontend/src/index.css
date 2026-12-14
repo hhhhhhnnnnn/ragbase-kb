@@ -1,0 +1,166 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "./styles/theme.css";
+@import "streamdown/styles.css";
+@plugin "@tailwindcss/typography";
+
+/* Class sources. Streamdown renders its own Tailwind classes. Dev harness pages,
+   the old spike and build scripts must not add CSS to the shipped bundle. */
+@source "../node_modules/streamdown/dist/*.js";
+@source not "./spike";
+@source not "../dev";
+@source not "../spike.html";
+@source not "../scripts";
+@source not "../e2e";
+/* Sources no build includes (no chunk imports them; layouts/index.ts re-exports
+   the two layouts, but nothing uses them). Scanning them only added CSS every
+   style downloads. Remove a line here when its file is used again. */
+@source not "./views";
+@source not "./layouts/DashboardLayout.tsx";
+@source not "./layouts/FlexibleLayout.tsx";
+@source not "./layouts/widgets.tsx";
+@source not "./agent-ui";
+
+@custom-variant dark (&:is(.dark *));
+
+/* Tokens live in styles/theme.css (seeds -> tiers -> shadcn vars, full colours).
+   Consume them as var(--x). Wrapping them in hsl() (the old HSL-triple format) is invalid.
+   Base element rules are scoped there so the legacy dashboard (which also loads
+   this file) renders exactly as before. */
+
+@layer components {
+  /* Readable prose in light and dark mode */
+  .prose-neutral {
+    --tw-prose-body: var(--foreground);
+    --tw-prose-headings: var(--foreground);
+    --tw-prose-bold: var(--foreground);
+    --tw-prose-counters: var(--muted-foreground);
+    --tw-prose-bullets: var(--muted-foreground);
+    --tw-prose-pre-code: var(--foreground);
+    --tw-prose-pre-bg: var(--muted);
+    --tw-prose-code: var(--foreground);
+  }
+
+  .prose pre,
+  .prose-neutral :where(pre) {
+    @apply bg-muted text-foreground border border-border;
+    color: var(--foreground) !important;
+    background-color: var(--muted) !important;
+  }
+
+  .prose pre code,
+  .prose-neutral :where(pre code) {
+    @apply text-foreground bg-transparent;
+    color: inherit !important;
+  }
+
+  .prose :not(pre) > code {
+    @apply bg-primary/10 text-link;
+  }
+
+  .prose .aiui-feature-grid > li {
+    @apply list-none;
+  }
+
+  .prose .aiui-tabs pre {
+    @apply my-2;
+  }
+
+  .mermaid-diagram {
+    display: block;
+    width: 100%;
+    margin: 1.5rem 0;
+    padding: 1rem 1.25rem;
+    border-radius: 12px;
+    overflow-x: auto;
+    transition: border-color 0.3s ease, box-shadow 0.3s ease;
+  }
+
+  .mermaid-diagram-svg {
+    width: 100%;
+    min-width: 100%;
+    display: block;
+  }
+
+  :root:not(.dark) .mermaid-diagram:not(.mermaid-error) {
+    background: var(--muted);
+    border: 1px solid var(--border);
+  }
+
+  .dark .mermaid-diagram:not(.mermaid-error) {
+    background: rgba(15, 23, 42, 0.5);
+    border: 1px solid rgba(148, 163, 184, 0.15);
+  }
+
+  .mermaid-diagram:not(.mermaid-error):hover {
+    border-color: rgba(20, 184, 166, 0.4);
+    box-shadow: 0 0 24px rgba(13, 148, 136, 0.12);
+  }
+
+  .mermaid-diagram svg {
+    width: 100% !important;
+    max-width: 100%;
+    height: auto !important;
+    display: block;
+  }
+
+  .mermaid-diagram .nodeLabel,
+  .mermaid-diagram .label div,
+  .mermaid-diagram .cluster-label .nodeLabel {
+    color: #ffffff !important;
+    fill: #ffffff !important;
+    font-family: "Inter", system-ui, -apple-system, sans-serif !important;
+    font-weight: 500 !important;
+  }
+
+  .mermaid-diagram .edgeLabel {
+    color: #e2e8f0 !important;
+    fill: #e2e8f0 !important;
+    background-color: rgba(15, 23, 42, 0.85) !important;
+    padding: 2px 6px;
+    border-radius: 4px;
+  }
+
+  .mermaid-diagram .cluster-label .nodeLabel {
+    font-weight: 600 !important;
+    font-size: 0.95em;
+  }
+
+  .mermaid-diagram .node rect,
+  .mermaid-diagram .node circle,
+  .mermaid-diagram .node polygon {
+    rx: 8;
+    ry: 8;
+  }
+
+  /* Docs shell */
+  .docs-shell {
+    width: 100%;
+  }
+
+  .docs-main-inner {
+    min-height: calc(100vh - 3.5rem);
+  }
+}
+
+/* Prose readability — must beat @tailwindcss/typography defaults (unlayered) */
+article.prose :where(p, li, td, th, blockquote, strong, em, h1, h3, h4, h5, h6):not([data-aiui-component-preview] *) {
+  color: var(--foreground) !important;
+  -webkit-text-fill-color: unset !important;
+  opacity: 1 !important;
+}
+
+article.prose :where(h2):not([data-aiui-component-preview] *) {
+  color: var(--ui-link) !important;
+  -webkit-text-fill-color: unset !important;
+  opacity: 1 !important;
+}
+
+article.prose .aiui-feature-grid > li {
+  color: var(--foreground) !important;
+}
+
+.dark article.prose.dark\:prose-invert :where(h2):not([data-aiui-component-preview] *) {
+  color: var(--foreground) !important;
+  -webkit-text-fill-color: unset !important;
+}

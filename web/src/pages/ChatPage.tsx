@@ -13,7 +13,7 @@ import {
 import { MenuFoldOutlined, MenuUnfoldOutlined } from '@ant-design/icons'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { streamChat, type ChatMode } from '../api/chat'
+import { resumeChat, streamChat, type ChatMode } from '../api/chat'
 import { ApiError } from '../api/client'
 import {
   createConversation,
@@ -24,9 +24,10 @@ import {
 } from '../api/conversations'
 import { listKbs } from '../api/kb'
 import { listMcp } from '../api/mcp'
-import { fromHistory, reduceEvent, type ChatMessage } from '../chat/model'
+import { clearApproval, fromHistory, reduceEvent, type ChatMessage } from '../chat/model'
 import { cidFromParam, isImeConfirmingEnter } from '../guards'
 import MessageBubble from '../components/MessageBubble'
+import ApprovalCard from '../components/ApprovalCard'
 import UserChip from '../components/UserChip'
 
 const MODES: ChatMode[] = ['rag', 'agent', 'agent_with_kb']
@@ -48,6 +49,10 @@ export default function ChatPage() {
   const [input, setInput] = useState('')
   const [live, setLive] = useState<ChatMessage[] | null>(null)
   const [streaming, setStreaming] = useState(false)
+  // M10b-5：待审轮状态（done{pending_approval:true} 后置位——保留含审批卡的 live，
+  // 跳过 finally 的回填切历史；ref 供异步闭包读取）
+  const [awaiting, setAwaiting] = useState(false)
+  const awaitingRef = useRef(false)
   const [createOpen, setCreateOpen] = useState(false)
   const [bindOpen, setBindOpen] = useState(false)
   const [bindVal, setBindVal] = useState<string | null>(null)
@@ -94,6 +99,8 @@ export default function ChatPage() {
     abortRef.current = null
     setLive(null)
     setStreaming(false)
+    awaitingRef.current = false
+    setAwaiting(false)
     return () => {
       abortRef.current?.abort()
     }
@@ -107,16 +114,28 @@ export default function ChatPage() {
   const lastAssistant = [...displayed].reverse().find((m) => m.role === 'assistant')
   const currentTitle = convs.data?.find((c) => c.id === cid)?.title
   // UX 走查 #1：最后一条是 user 且无回答 = 提问中断/未完成 → 显式提示 + 一键重填
+  // M10b-5 例外：待审轮的 user 行是正常形态（回答在审批卡之后），不算未完成
   const unfinishedQuery =
-    cid !== null && !streaming && displayed.length > 0 && displayed[displayed.length - 1].role === 'user'
+    cid !== null && !streaming && !awaiting && displayed.length > 0 && displayed[displayed.length - 1].role === 'user'
       ? displayed[displayed.length - 1].content
       : null
+
+  // M10b-5：chat 与 resume 共用同一份折叠管线（追加进当前 live 的最后一条消息）
+  const foldIntoLive = (e: { event: string; data: unknown }) =>
+    setLive((prev) => {
+      if (!prev || prev.length === 0) return prev
+      const next = [...prev]
+      next[next.length - 1] = reduceEvent(next[next.length - 1], e)
+      return next
+    })
 
   async function handleSend() {
     const q = input.trim()
     if (!q || cid === null || streaming) return
     setInput('')
     setStreaming(true)
+    awaitingRef.current = false
+    setAwaiting(false)
     const gen = ++sendGenRef.current // 代际令牌：旧流的迟到收尾不得清掉新流的 live
     const controller = new AbortController()
     abortRef.current = controller
@@ -126,16 +145,17 @@ export default function ChatPage() {
         { conversation_id: cid, query: q, mode },
         {
           signal: controller.signal,
-          onEvent: (e) =>
-            setLive((prev) => {
-              if (!prev || prev.length === 0) return prev
-              const next = [...prev]
-              next[next.length - 1] = reduceEvent(next[next.length - 1], {
-                event: e.event,
-                data: e.data,
-              })
-              return next
-            }),
+          onEvent: (e) => {
+            foldIntoLive(e)
+            // M10b-5：待审收尾 → 置 awaiting：保留含审批卡的 live，跳过回填切历史
+            if (
+              e.event === 'done' &&
+              (e.data as Record<string, unknown> | null)?.pending_approval === true
+            ) {
+              awaitingRef.current = true
+              setAwaiting(true)
+            }
+          },
         },
       )
     } catch (err) {
@@ -154,6 +174,10 @@ export default function ChatPage() {
       if (sendGenRef.current === gen) {
         setStreaming(false)
       }
+      if (awaitingRef.current) {
+        // 待审轮：不回填不切历史——审批卡留在流内等用户裁决（M10b-5）
+        return
+      }
       try {
         if (cid !== null) {
           // §9-2 回填：agent 模式 refs 仅落库不在流上——done 后重取消息补齐引用卡；
@@ -163,6 +187,68 @@ export default function ChatPage() {
         }
       } finally {
         // 重取窗口内又发起了新发送（gen 已变）→ 保留新流的 live
+        if (sendGenRef.current === gen) {
+          setLive(null)
+        }
+      }
+    }
+  }
+
+  // M10b-5：审批裁决 → /chat/resume 续跑同一轮；事件折叠进同一条消息（单气泡）
+  async function handleDecide(decision: 'approve' | 'reject') {
+    if (cid === null || streaming || !awaitingRef.current) return
+    setStreaming(true)
+    const gen = ++sendGenRef.current
+    const controller = new AbortController()
+    abortRef.current = controller
+    setLive((prev) =>
+      prev ? [...prev.slice(0, -1), clearApproval(prev[prev.length - 1])] : prev,
+    )
+    try {
+      await resumeChat(
+        { conversation_id: cid, decision },
+        {
+          signal: controller.signal,
+          onEvent: (e) => {
+            foldIntoLive(e)
+            // 终审 I-1：resume 后也可能再次暂停（二次审批）——与 chat 路径对称：
+            // done(pending_approval) 时置位 awaiting，保留含新审批卡的 live
+            if (
+              e.event === 'done' &&
+              (e.data as Record<string, unknown> | null)?.pending_approval === true
+            ) {
+              awaitingRef.current = true
+              setAwaiting(true)
+            }
+          },
+        },
+      )
+    } catch (err) {
+      const aborted = err instanceof DOMException && err.name === 'AbortError'
+      if (!aborted) {
+        message.error(err instanceof ApiError ? err.detail : String(err))
+        setLive((prev) => {
+          if (!prev) return prev
+          const last = prev[prev.length - 1]
+          return last.content === '' && !last._done ? prev.slice(0, -1) : prev
+        })
+      }
+    } finally {
+      abortRef.current = null
+      if (sendGenRef.current === gen) setStreaming(false)
+      if (awaitingRef.current) {
+        // 终审 I-1：二次审批暂停——保留含新审批卡的 live，跳过回填切历史
+        // （与 handleSend 的待审分流完全对称；awaiting 复位留给下一次裁决）
+        return
+      }
+      setAwaiting(false)
+      try {
+        if (cid !== null) {
+          // resume 的 done 是正常完成 → 回填落库行，随后切回历史渲染
+          await queryClient.invalidateQueries({ queryKey: ['messages', cid] })
+          await queryClient.invalidateQueries({ queryKey: ['conversations'] })
+        }
+      } finally {
         if (sendGenRef.current === gen) {
           setLive(null)
         }
@@ -332,6 +418,13 @@ export default function ChatPage() {
               isLast={i === displayed.length - 1 && m.role === 'assistant'}
             />
           ))}
+          {awaiting && lastAssistant?.pendingApproval?.length ? (
+            <ApprovalCard
+              calls={lastAssistant.pendingApproval}
+              busy={streaming}
+              onDecide={handleDecide}
+            />
+          ) : null}
           <div ref={bottomRef} />
         </div>
         <div className={'composer' + (streaming ? ' streaming' : '')}>
@@ -340,8 +433,8 @@ export default function ChatPage() {
               value={input}
               variant="borderless"
               autoSize={{ minRows: 1, maxRows: 5 }}
-              placeholder={cid === null ? '先选择或新建会话' : '给 ragbase 发送消息，Enter 发送（Shift+Enter 换行）'}
-              disabled={cid === null}
+              placeholder={cid === null ? '先选择或新建会话' : awaiting ? '等待审批裁决…' : '给 ragbase 发送消息，Enter 发送（Shift+Enter 换行）'}
+              disabled={cid === null || awaiting}
               onPressEnter={(e) => {
                 if (e.shiftKey) return
                 e.preventDefault()
@@ -367,9 +460,9 @@ export default function ChatPage() {
               <button
                 className="send-round"
                 onClick={handleSend}
-                disabled={cid === null || streaming || !input.trim()}
+                disabled={cid === null || streaming || awaiting || !input.trim()}
                 aria-label="发送"
-                title={streaming ? '生成中…' : '发送'}
+                title={streaming ? '生成中…' : awaiting ? '等待审批裁决…' : '发送'}
               >
                 ↑
               </button>

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, ForeignKey, String, Text, UniqueConstraint, func
+from sqlalchemy import JSON, DateTime, ForeignKey, SmallInteger, String, Text, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -82,6 +82,22 @@ class Message(Base):
     content: Mapped[str] = mapped_column(Text)
     tool_calls_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     refs_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    attachments_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # P1：聊天附件元数据 [{attachment_id,name,content_type}]
+    create_time: Mapped[datetime] = mapped_column(DateTime, default=func.now())
+
+
+class AiuiAttachment(Base):
+    """M10c-P1 聊天附件上传记录：内容落 data/attachments/，元数据入库供注入与溯源。
+    user_id：上传者（终审 C3 归属——普通用户仅可注入本人附件；0=admin/系统）。"""
+
+    __tablename__ = "aiui_attachments"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    filename: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(100))
+    size: Mapped[int] = mapped_column(default=0)
+    path: Mapped[str] = mapped_column(String(500))
+    user_id: Mapped[int] = mapped_column(default=0, server_default=text("0"))
     create_time: Mapped[datetime] = mapped_column(DateTime, default=func.now())
 
 
@@ -103,3 +119,28 @@ class MCPConnection(Base):
     timeout: Mapped[int] = mapped_column(default=30)
     enabled: Mapped[bool] = mapped_column(default=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class AiuiSessionMap(Base):
+    """M10c PraisonAIUI 前端会话桥接：客户端 UUID → ragbase conversation.id 映射（只增表）。
+
+    同一 uuid 恒命中同一会话；会话被删后映射行同步清理（防悬空），若删除前已产生
+    悬空（历史遗留），resolve_or_create 兜底复活为新会话并重绑本行。"""
+
+    __tablename__ = "aiui_session_map"
+
+    uuid: Mapped[str] = mapped_column(String(64), primary_key=True)
+    conversation_id: Mapped[int | None] = mapped_column(nullable=True)
+    create_time: Mapped[datetime] = mapped_column(DateTime, default=func.now())
+
+
+class AiuiFeedback(Base):
+    """M10c-P1 前端消息反馈持久化：(session_id, message_id) 为前端本地标识
+    （流式回复不经后端 message.id——见计划 Task 8 裁定），value 1=赞 / -1=踩。"""
+
+    __tablename__ = "aiui_feedback"
+
+    session_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    message_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[int] = mapped_column(SmallInteger)
+    create_time: Mapped[datetime] = mapped_column(DateTime, default=func.now())

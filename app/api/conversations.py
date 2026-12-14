@@ -65,11 +65,11 @@ def get_messages(
 
 
 @conversations_router.delete("/{cid:int}")
-def delete_conversation(
+async def delete_conversation(
     cid: int,
     user: Principal = Depends(get_current_user),
     session=Depends(get_session),
 ) -> dict:
     conv = _own_conv(session, cid, user)
-    conv_service.delete_conversation(session, conv.id)
+    await conv_service.delete_conversation(session, conv.id)
     return {"ok": True}
