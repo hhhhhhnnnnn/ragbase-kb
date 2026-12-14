@@ -120,6 +120,9 @@ def search_kb(
                           store=store_factory(kb.id), top_k=body.top_k)
     except EmbeddingError as exc:
         raise HTTPException(status_code=502, detail=_detail(exc)) from exc
+    except ValueError as exc:
+        # 索引维度与当前嵌入模型不一致（换模型后未重嵌）→ 409 引导重建，绝不 500
+        raise HTTPException(status_code=409, detail=f"{exc}；请对该知识库执行重建索引") from exc
     # meta 不外传：页面只需要 文件名/内容/距离（score = store 原始 L2 距离，越小越相关）
     return {"results": [
         {"chunk_id": h.chunk_id, "file_id": h.file_id,

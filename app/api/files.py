@@ -8,6 +8,7 @@ from app.core.config import get_settings
 from app.db.base import get_session
 from app.rag.embedder import EmbeddingError
 from app.rag.loaders import UnsupportedFormatError
+from app.rag.vectorstore import DimensionMismatch
 
 from app.services import ingest_service as ing  # ing = ingest_service
 from app.security import Principal, get_current_user
@@ -42,6 +43,9 @@ def upload_file(
         f = ing.ingest_file(session, kb, f, embedder=embedder, store=store_factory(kb.id))
     except UnsupportedFormatError as exc:
         raise HTTPException(status_code=415, detail=str(exc)) from exc
+    except DimensionMismatch as exc:
+        # 换嵌入模型后旧索引维度不一致 → 409 引导整库重建（单文件无法单独换维度）
+        raise HTTPException(status_code=409, detail=f"{exc}；请对该知识库执行重建索引") from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except (EmbeddingError, ing.IngestError) as exc:
@@ -91,6 +95,8 @@ def reingest_file(
                               chunk_overlap=body.chunk_overlap if body else None)
     except UnsupportedFormatError as exc:
         raise HTTPException(status_code=415, detail=str(exc)) from exc
+    except DimensionMismatch as exc:
+        raise HTTPException(status_code=409, detail=f"{exc}；请对该知识库执行重建索引") from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except (EmbeddingError, ing.IngestError) as exc:

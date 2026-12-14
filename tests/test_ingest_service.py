@@ -103,6 +103,33 @@ def test_rebuild_updates_embed_model(session, settings):
     assert n == 1 and kb.embed_model == "fake-embed"
 
 
+def test_rebuild_across_dimension_resets_index(session, settings):
+    # 换嵌入模型 rebuild 实测缺陷（embedding-3→embedding-2）：rebuild 复用旧维度索引，
+    # 新维度向量写入被拒 → 全部 failed（reingested=0）。rebuild 必须先重置索引，维度由新模型决定。
+    from app.services import retrieval_service as ret
+
+    class DimEmbedder:
+        def __init__(self, dim, model):
+            self.dim, self.model = dim, model
+        def embed_texts(self, texts):
+            return [[float(len(t) % 7 + 1)] * self.dim for t in texts]
+        def embed_query(self, text):
+            return self.embed_texts([text])[0]
+
+    kb = kbs.create_kb(session, name="dimkb", description="d", embed_model="d3")
+    f = ing.create_file_record(session, kb, "a.md", "部署手册正文内容。".encode())
+    ing.ingest_file(session, kb, f, embedder=DimEmbedder(3, "d3"), store=make_store(settings)(kb.id))
+
+    n = ing.rebuild_kb(session, kb, embedder=DimEmbedder(2, "d2"), store_factory=make_store(settings))
+    assert n == 1, "换维度 rebuild 必须成功（旧索引已重置）"
+    assert kb.embed_model == "d2"
+    got = ing.get_file(session, kb, f.id)
+    assert got.status == "success" and got.chunk_count >= 1
+    content = session.execute(select(KBChunk)).scalars().first().content
+    hits = ret.search(session, kb, content, embedder=DimEmbedder(2, "d2"), store=make_store(settings)(kb.id))
+    assert hits and hits[0].filename == "a.md"
+
+
 def test_rebuild_missing_kb_is_route_level_404(session, settings):
     # M9b：服务层不再按名查 KB；"不存在"上移为路由层 resolve_kb 的 404（含跨用户不暴露语义）
     from fastapi import HTTPException

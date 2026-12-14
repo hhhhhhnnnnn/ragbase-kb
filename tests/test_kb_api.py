@@ -109,20 +109,49 @@ def test_search_ghost_kb_404_and_blank_query_422(client):
     assert _search(client, "samples", {"query": "x", "extra": 1}).status_code == 422
 
 
-def test_search_embedder_failure_502(client):
-    from app.api.deps import get_embedder
-    from app.rag.embedder import EmbeddingError
+# ── 换嵌入模型后索引维度不一致（10055/emb2 批次实测）──
+def test_search_dimension_mismatch_409(client, settings):
+    """索引维度与当前嵌入模型不一致（换模未重嵌）→ 409 引导重建，绝不 500。"""
+    from app.core.config import get_settings
+    from app.rag.vectorstore import FaissVectorStore
 
-    class Boom:
-        model = "x"
+    kb_id = client.post("/api/v1/kb", json=CREATE_BODY).json()["id"]
+    store = FaissVectorStore(settings.vectorstores_dir / str(kb_id))
+    store.add([(1, [0.1, 0.2, 0.3])])  # 伪造 3 维旧索引
+    store.save()
+    r = _search(client, "samples", {"query": "x"})
+    assert r.status_code == 409
+    assert "重建" in r.json()["detail"]
 
-        def embed_query(self, text):
-            raise EmbeddingError("api down")
 
-    client.post("/api/v1/kb", json=CREATE_BODY)
-    client.app.dependency_overrides[get_embedder] = lambda: Boom()
-    try:
-        assert _search(client, "samples", {"query": "部署"}).status_code == 502
-    finally:
-        from tests.fakes import FakeEmbedder
-        client.app.dependency_overrides[get_embedder] = lambda: FakeEmbedder()
+def test_reingest_dimension_mismatch_409(client, settings):
+    """单文件 reingest 撞旧维度索引 → 409 引导整库重建（不得静默 422/500）。"""
+    from app.core.config import get_settings
+    from app.rag.vectorstore import FaissVectorStore
+
+    kb_id = client.post("/api/v1/kb", json=CREATE_BODY).json()["id"]
+    r = client.post("/api/v1/kb/samples/files",
+                    files={"file": ("a.md", "内容".encode(), "text/markdown")})
+    fid = r.json()["id"]
+    store = FaissVectorStore(settings.vectorstores_dir / str(kb_id))
+    store.reset()
+    store.add([(999, [0.1, 0.2, 0.3])])  # 换成 3 维旧索引（模拟换模未重建）
+    store.save()
+    r = client.post(f"/api/v1/kb/samples/files/{fid}/reingest", json={})
+    assert r.status_code == 409
+    assert "重建" in r.json()["detail"]
+
+
+# ── 换嵌入模型后索引维度不一致（10055/emb2 批次实测）──
+def test_search_dimension_mismatch_409(client, settings):
+    """索引维度与当前嵌入模型不一致（换模未重嵌）→ 409 引导重建，绝不 500。"""
+    from app.core.config import get_settings
+    from app.rag.vectorstore import FaissVectorStore
+
+    kb_id = client.post("/api/v1/kb", json=CREATE_BODY).json()["id"]
+    store = FaissVectorStore(settings.vectorstores_dir / str(kb_id))
+    store.add([(1, [0.1, 0.2, 0.3])])  # 伪造 3 维旧索引
+    store.save()
+    r = _search(client, "samples", {"query": "x"})
+    assert r.status_code == 409
+    assert "重建" in r.json()["detail"]

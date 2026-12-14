@@ -139,6 +139,9 @@ def reingest_file(
 
 def rebuild_kb(session: Session, kb: KB, *, embedder, store_factory) -> int:
     store = store_factory(kb.id)
+    # 换嵌入模型 rebuild = 唯一合法途径（设计 §10-3）：旧维度索引必须丢弃，
+    # 维度由新模型向量决定（否则写入维度不一致全量 failed）
+    store.reset()
     ok = 0
     for f in list_files(session, kb):
         try:

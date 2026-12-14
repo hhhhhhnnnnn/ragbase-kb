@@ -8,6 +8,10 @@ import faiss
 import numpy as np
 
 
+class DimensionMismatch(ValueError):
+    """向量/查询维度与既有 FAISS 索引不一致（换嵌入模型后未重建的典型症状）。"""
+
+
 class FaissVectorStore:
     INDEX_FILE = "index.faiss"
 
@@ -31,7 +35,7 @@ class FaissVectorStore:
         if self.index is None:
             self.index = faiss.IndexIDMap2(faiss.IndexFlatL2(vecs.shape[1]))
         if vecs.shape[1] != self.index.d:
-            raise ValueError(f"向量维度({vecs.shape[1]})与索引维度({self.index.d})不一致")
+            raise DimensionMismatch(f"向量维度({vecs.shape[1]})与索引维度({self.index.d})不一致")
         self.index.add_with_ids(vecs, ids)
 
     def search(
@@ -44,7 +48,7 @@ class FaissVectorStore:
             return []
         q = np.asarray(query, dtype="float32").reshape(1, -1)
         if q.shape[1] != self.index.d:
-            raise ValueError(f"查询维度({q.shape[1]})与索引维度({self.index.d})不一致")
+            raise DimensionMismatch(f"查询维度({q.shape[1]})与索引维度({self.index.d})不一致")
         k = min(top_k, int(self.index.ntotal))
         scores, ids = self.index.search(q, k)
         results: list[tuple[int, float]] = []
@@ -61,6 +65,12 @@ class FaissVectorStore:
         if self.index is None or not ids:
             return
         self.index.remove_ids(np.asarray(ids, dtype="int64"))
+
+    def reset(self) -> None:
+        """清空索引（换嵌入模型 rebuild 用）：丢弃持久化文件与内存索引，
+        维度由下一次 add 的新模型向量决定。"""
+        self.index = None
+        self.index_path.unlink(missing_ok=True)
 
     def save(self) -> None:
         if self.index is None:
