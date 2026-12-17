@@ -10,7 +10,7 @@
  *
  * No React and no assistant-ui: it runs under node --test.
  */
-import { deleteSession, fetchSessions, renameSession, type ChatSession } from './api'
+import { bindSessionKb, deleteSession, fetchSessions, renameSession, type ChatSession } from './api'
 import { addLocalSession, markListed, mergeSessions, removeLocalSession, renameLocalSession, type LocalSessions } from './sessionList'
 import { threadStore } from './store'
 import { createAutoTransport, type AiuiTransport } from './transports'
@@ -138,6 +138,14 @@ export const sessionsStore = {
     // A chat started here may not be listed by the server yet; its row comes from the local entry.
     local = renameLocalSession(local, id, title)
     emit()
+  },
+
+  /** ragbase P1：绑库/解绑。先落 kbName（kbId 等 refresh 对齐），再后台刷新。 */
+  async bindKb(id: string, kb: string | null): Promise<void> {
+    await bindSessionKb(id, kb)
+    server = server.map((s) => (s.id === id ? { ...s, kbName: kb, kbId: kb ? s.kbId ?? null : null } : s))
+    emit()
+    void sessionsStore.refresh()
   },
 
   /** Stop a live run, delete the chat, and select a new chat if it was open. */

@@ -481,6 +481,9 @@ declare module '@aiui/sdk' {
     platform?: string
     /** Epoch ms. */
     updatedAt?: number
+    /** ragbase P1：绑定的知识库（未绑定 null）。 */
+    kbId?: number | null
+    kbName?: string | null
   }
   export interface SessionsState {
     sessions: readonly SessionSummary[]
@@ -495,6 +498,8 @@ declare module '@aiui/sdk' {
     rename(id: string, title: string): Promise<void>
     remove(id: string): Promise<void>
     refresh(): Promise<void>
+    /** ragbase P1：绑定/解绑知识库（null 解绑）。 */
+    bindKb(id: string, kb: string | null): Promise<void>
   }
   export interface ChatTiming {
     startedAt: number

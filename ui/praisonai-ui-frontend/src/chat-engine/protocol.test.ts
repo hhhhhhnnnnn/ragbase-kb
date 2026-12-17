@@ -185,6 +185,15 @@ test('references: WP3 payload renders, an empty pre-WP3 frame is skipped', () =>
   assert.equal(run([{ type: 'references' }]).parts.length, 0)
 })
 
+test('references: kb_name rides through verbatim (P2 fusion retrieval)', () => {
+  // P2：refs 每项带 kb_name（跨库来源）→ 透传进 data，ReferencesPart 负责展示
+  const m = run([{ type: 'references', query: 'q', references: [{ name: 'mysql.md', kb_name: 'MySQL部署库' }] }])
+  const part = m.parts.find((p) => p.type === 'data' && p.name === 'references')
+  assert.ok(part, 'references data part present')
+  const refs = part.type === 'data' ? (part.data as { references: Array<{ kb_name?: string }> }).references : []
+  assert.equal(refs[0]?.kb_name, 'MySQL部署库')
+})
+
 test('history: status cancelled (WP3) restores a stopped reply; missing status means complete', () => {
   assert.deepEqual(fromHistory({ role: 'assistant', content: 'part', status: 'cancelled' }, 0).status, { type: 'incomplete', reason: 'cancelled' })
   assert.deepEqual(fromHistory({ role: 'assistant', content: 'all' }, 1).status, { type: 'complete' })
