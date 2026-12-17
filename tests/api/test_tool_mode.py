@@ -80,6 +80,7 @@ def test_migration_up_adds_tool_mode_with_server_default(tmp_path, monkeypatch):
 import json
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import app.api.chat as chat_mod
@@ -262,3 +263,88 @@ def test_no_tool_mode_is_baseline_identical(session, settings, agent_client_fact
                                              "tool_mode": "ask"})]
     assert seq_a == seq_b
     assert "approval_required" not in seq_a
+
+
+# ── Task 5：gateway 通道（RunIn/WS/sessions）透传 ───────────────────
+
+@pytest.fixture()
+def s7(session):
+    from app.aiui.ui_routes import aiui_router
+
+    app = FastAPI()
+    app.include_router(aiui_router)
+    app.dependency_overrides[get_session] = lambda: session
+    app.dependency_overrides[get_current_user] = _admin
+    client = TestClient(app)
+    yield {"client": client, "session": session}
+    client.close()
+
+
+def _drain(gen):
+    async def run():
+        return [f async for f in gen]
+    import asyncio
+    return asyncio.run(run())
+
+
+def test_runin_tool_mode_passthrough(session, s7, monkeypatch):
+    """POST /run（gateway RunIn）携带 tool_mode → _chat_response 收到 kwarg。"""
+    from types import SimpleNamespace
+
+    import app.aiui.gateway as g
+    from app.aiui.gateway import RunIn
+
+    calls = []
+
+    def spy(**kw):
+        calls.append(kw)
+        return SimpleNamespace(body_iterator=_drain([]) and iter([]))
+
+    async def empty():
+        return
+        yield
+
+    def spy2(**kw):
+        calls.append(kw)
+        return SimpleNamespace(body_iterator=empty())
+
+    monkeypatch.setattr(g, "_chat_response", spy2)
+    monkeypatch.setattr(g, "_deps", lambda s, user=None: {"user": user})
+
+    frames = _drain(g.run_stream(RunIn(message="查部署", session_id="tm-run-1",
+                                       tool_mode="view"), s7["session"]))
+    assert calls and calls[0]["tool_mode"] == "view"
+
+    calls.clear()
+    frames = _drain(g.run_stream(RunIn(message="查部署", session_id="tm-run-2"), s7["session"]))
+    assert calls and calls[0]["tool_mode"] is None  # 旧客户端不带字段 → None
+
+
+def test_sessions_list_exposes_tool_mode(s7):
+    """GET /api/sessions 每行回显 tool_mode（前端刷新恢复显示的唯一来源）。"""
+    from app.db.models import Conversation
+
+    conv = Conversation(title="回读会话", user_id=0)
+    s7["session"].add(conv)
+    s7["session"].commit()
+    rows = {r["title"]: r for r in s7["client"].get("/api/sessions").json()["sessions"]}
+    assert rows["回读会话"]["tool_mode"] == "ask"
+    conv.tool_mode = "view"
+    s7["session"].commit()
+    rows = {r["title"]: r for r in s7["client"].get("/api/sessions").json()["sessions"]}
+    assert rows["回读会话"]["tool_mode"] == "view"
+
+
+def test_patch_session_tool_mode(s7):
+    """PATCH tool_mode 合法值写列；非法值 422。"""
+    from app.db.models import Conversation
+
+    conv = Conversation(title="改档会话", user_id=0)
+    s7["session"].add(conv)
+    s7["session"].commit()
+    r = s7["client"].patch(f"/sessions/{conv.id}", json={"tool_mode": "view"})
+    assert r.status_code == 200
+    s7["session"].refresh(conv)
+    assert conv.tool_mode == "view"
+    r = s7["client"].patch(f"/sessions/{conv.id}", json={"tool_mode": "bogus"})
+    assert r.status_code == 422

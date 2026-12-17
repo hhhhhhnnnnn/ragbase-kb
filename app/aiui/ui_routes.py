@@ -23,7 +23,7 @@ from app.aiui.session_map import DEV_PRINCIPAL, drop_for_conversation
 from app.api.auth import LoginIn
 from app.core.config import get_settings
 from app.db.base import get_session
-from app.db.models import AiuiSessionMap, Message
+from app.db.models import AiuiSessionMap, KB, Message
 from app.security import Principal, get_current_user
 from app.services import conversation_service as convs
 
@@ -157,6 +157,8 @@ def _session_row(c, last_time: datetime | None) -> dict:
         "title": title,
         "untitled": not bool(c.title),
         "updated_at": _ms(last_time or c.create_time),  # 最后一条消息时间，缺省建会话时间
+        # 工具权限三档（tool-permission-mode）：回显会话列值，前端刷新后恢复显示
+        "tool_mode": getattr(c, "tool_mode", None) or "ask",
     }
 
 
@@ -175,10 +177,14 @@ def list_sessions(
     # 网关对纯数字 session_id 直用既有会话——两个方向都闭环。
     uuid_by_cid = dict(session.execute(
         select(AiuiSessionMap.conversation_id, AiuiSessionMap.uuid)).all())
+    # P1（async-ingest plan Task 3）：行补绑定字段——KB 名一次取全，避免 N+1
+    kb_names = dict(session.execute(select(KB.id, KB.name)).all())
     out = []
     for c in conv_list:
         row = _session_row(c, last_map.get(c.id))
         row["id"] = uuid_by_cid.get(c.id) or row["id"]
+        row["kb_id"] = c.kb_id
+        row["kb_name"] = kb_names.get(c.kb_id) if c.kb_id is not None else None
         out.append(row)
     return {"sessions": out}
 
@@ -262,6 +268,13 @@ def patch_session(
     if body and body.get("title"):
         conv.title = str(body["title"])[:255]
         session.commit()
+    if body and "tool_mode" in body:
+        # 工具权限三档（tool-permission-mode）：合法值写会话列，非法值 422
+        tm = body["tool_mode"]
+        if tm not in ("view", "ask", "allow"):
+            raise HTTPException(status_code=422, detail="tool_mode 必须是 view/ask/allow")
+        conv.tool_mode = tm
+        session.commit()
     return {"ok": True}
 
 
@@ -309,11 +322,15 @@ def knowledge_delete(
     user: Principal = Depends(get_current_user),
     session: Session = Depends(get_session),
 ) -> dict:
+    from app.api import ingest_tasks
     from app.services import kb_service, scope
 
     kb = scope.resolve_kb(session, name, user)  # 终审 C4：归属校验（他人/托管 → 404）
     if kb is None:
         raise HTTPException(status_code=404, detail="not found")
+    # P1 终审 C1：与 /api/v1/kb/{name} 删库同源互斥——摄取中拒绝删除
+    if ingest_tasks.has_active_for_kb(kb.id):
+        raise HTTPException(status_code=409, detail="正在索引，请稍后再试")
     kb_service.delete_kb_obj(session, kb)
     return {"ok": True}
 
@@ -528,6 +545,7 @@ async def _resume_response(pending: dict, decision: str, session: Session):
     resume_decision = "approve" if decision == "approve" else "reject"
     return await chat_resume(
         body=ResumeIn(conversation_id=pending["conversation_id"], decision=resume_decision),
+        run_id=pending.get("run_id"),  # run-ledger：复用发起轮同一 run 行
         **_deps(session))
 
 
@@ -535,7 +553,7 @@ async def _ws_resume_fanout(pending: dict, decision: str) -> None:
     """决策受理后异步续跑并扇出。**自管 session**——本任务在请求响应返回后运行，
     请求级 DI session 已被 teardown 关闭（实测踩坑：借用请求 session → 静默丢失）。
     _new_session 为测试注入点（monkeypatch 返回测试 session）。"""
-    from app.aiui.gateway import translate_events
+    from app.aiui.gateway import ledger_wrap, translate_events
     from app.aiui.ws import manager, register_pending
     from app.db.base import get_session
 
@@ -555,11 +573,17 @@ async def _ws_resume_fanout(pending: dict, decision: str) -> None:
                              client_turn_id=pending.get("client_turn_id"),
                              user_id=pending.get("user_id", 0))
 
-        async for ev in translate_events(resp, pending["run_id"],
-                                         approval_mode="pause",
-                                         client_turn_id=pending.get("client_turn_id"),
-                                         on_approval=on_approval):
-            await manager.send_to_session(pending["session_id"], ev)
+        import contextlib
+
+        # aclosing（评审 Important 3）：发送异常时确定性关闭 wrapper（registry 出栈不赌 GC）
+        async with contextlib.aclosing(ledger_wrap(translate_events(resp, pending["run_id"],
+                                                    approval_mode="pause",
+                                                    client_turn_id=pending.get("client_turn_id"),
+                                                    on_approval=on_approval),
+                                    run_id=pending["run_id"],
+                                    session_id=pending["session_id"], session=session)) as events:
+            async for ev in events:
+                await manager.send_to_session(pending["session_id"], ev)
     except Exception as exc:
         from loguru import logger
 

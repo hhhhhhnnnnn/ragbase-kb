@@ -28,7 +28,7 @@ import contextlib
 import json
 import uuid
 from collections import deque
-from typing import AsyncIterator
+from typing import AsyncIterator, Literal
 
 from pydantic import BaseModel, Field
 
@@ -55,9 +55,16 @@ class RunIn(BaseModel):
     session_id: str = Field(min_length=1, max_length=64)  # 映射表列 String(64)，超长必炸库
     agent: str | None = None          # 前端智能体选择器的 name；None/未知 → 通用智能体
     attachment_ids: list[str] | None = None   # P0 不支持附件（P1）
+    tool_mode: Literal["view", "ask", "allow"] | None = None
+    """工具权限三档（tool-permission-mode）：None=沿用会话列；显式值经 chat() 持久化。
+    WS chat 消息顶层 tool_mode 同样读入（_ws_chat 构造 RunIn 时带上）。"""
 
 
 def _agent_mode(name: str | None) -> str:
+    if name == "知识库+智能体":
+        # P2 模式退役（设计 §5.5）：旧 agent 名显式映射 rag——AGENTS 已无此项，
+        # 不做映射会落入"未知 → 通用智能体"回退（行为退化）
+        return "rag"
     if name:
         for a in AGENTS:
             if a["name"] == name:
@@ -76,12 +83,17 @@ def _deps(session, user=None):
             "llm": get_llm()}
 
 
-def _chat_response(*, body, user, session, embedder, store_factory, llm):
-    """直接调用既有 chat 路由函数（同步 def——直接调用，无 await；测试 monkeypatch 点）。"""
+def _chat_response(*, body, user, session, embedder, store_factory, llm,
+                   run_id=None, session_id=None, agent_name=None, tool_mode=None):
+    """直接调用既有 chat 路由函数（同步 def——直接调用，无 await；测试 monkeypatch 点）。
+    run-ledger：run 上下文三参贯穿（run_id/session_id/agent_name → chat 登记）；
+    tool-permission-mode：tool_mode kwarg 透传（None → chat 沿用会话列值）。"""
     from app.api.chat import chat
 
     return chat(body=body, user=user, session=session,
-                embedder=embedder, store_factory=store_factory, llm=llm)
+                embedder=embedder, store_factory=store_factory, llm=llm,
+                run_id=run_id, session_id=session_id, agent_name=agent_name,
+                tool_mode=tool_mode)
 
 
 def _frame(ev: dict) -> dict:
@@ -100,6 +112,8 @@ def _translate_refs(data_refs: list, source_ticket_for) -> list:
             continue
         seen.add(key)
         entry: dict = {"name": name, "title": r.get("filename"), "score": r.get("score")}
+        if r.get("kb_name"):
+            entry["kb_name"] = r["kb_name"]  # P2 融合检索：跨库来源区分（旧 refs 无此字段）
         if fid and source_ticket_for is not None:
             try:
                 entry["url"] = f"/api/aiui/source/{int(fid)}?ticket={source_ticket_for(int(fid))}"
@@ -159,6 +173,11 @@ async def translate_events(resp, run_id: str, *, approval_mode: str = "hint",
                         yield _ev({"type": "references", "references": refs})
                 elif kind in ("no_hit", "mcp_warning"):
                     continue
+                elif kind in ("step_start", "step_end"):
+                    # run-ledger：步骤树直通（字段透传，None 字段不落 wire）
+                    payload = {k: v for k, v in data.items() if v is not None}
+                    payload["type"] = kind
+                    yield _ev(payload)
                 elif kind == "tool_call":
                     tool_seq += 1
                     tcid = f"{data.get('name')}_{tool_seq}"
@@ -223,6 +242,58 @@ async def translate_events(resp, run_id: str, *, approval_mode: str = "hint",
         yield _ev({"type": "run_completed", "run_id": run_id, "content": "".join(full)})
 
 
+def _persist_events_snapshot(run_id: str, session) -> None:
+    """终态时把 registry 缓冲的非 token 事件写 run.events_json（评审 Important 2）。
+
+    超 64KB 按**事件**丢最旧直到可解析——字符串硬截断会产生非法 JSON，
+    详情时间线整条丢失而非保留可容纳前缀。失败不掩盖流结果。"""
+    from app.services.run_registry import run_registry
+    from app.services.run_ledger import set_events_json
+
+    events = [e for e in run_registry.snapshot_for_run(run_id) if e.get("type") != "token"]
+    try:
+        while events and len(json.dumps(events, ensure_ascii=False)) > 65_536:
+            events = events[1:]
+        set_events_json(run_id, json.dumps(events, ensure_ascii=False), session=session)
+    except Exception:
+        pass
+
+
+async def ledger_wrap(events, *, run_id: str, session_id: str | None,
+                      session=None) -> AsyncIterator[dict]:
+    """台账包装（run-ledger 设计 D6 + 账本裁定）：逐帧分配 seq → registry 缓冲 → 原样透传。
+
+    状态迁移的唯一写者是 chat._gen（账本裁定）——本层只负责：
+    - 终态（run_completed/run_error）→ events_json 持久化 + registry 出栈；
+    - run_paused → **保持登记**（待审轮可被 WS run_attach 认领）；
+    - 取消/断连（CancelledError/GeneratorExit）→ 尽力持久化 + 出栈 + 保持取消语义。
+    """
+    from app.services.run_registry import run_registry
+
+    if not run_registry.is_alive(run_id):
+        run_registry.register(run_id, session_id or "")
+    try:
+        # aclosing 嵌套（评审 Important 3）：不仅本 wrapper 要确定性关闭，其**内层
+        # source 流（translate_events）**也必须随本 wrapper 的任何退出路径关闭——
+        # 否则内层生成器靠 GC finalize，asyncio.run 收尾时报 ignored GeneratorExit
+        async with contextlib.aclosing(events) as source:
+            async for ev in source:
+                seq = run_registry.append(run_id, ev)
+                # live 帧注入 per-run seq（transports.ts「Run events carry a per-run seq」）；
+                # 连续 token 合并 → 同 seq 重复出现，属预期（前端按 run_id 分组、seq 仅用于快照续接）
+                yield {**ev, "seq": seq}
+                if ev.get("type") in ("run_completed", "run_error"):
+                    _persist_events_snapshot(run_id, session)
+                    run_registry.pop(run_id)
+    except (asyncio.CancelledError, GeneratorExit):
+        try:
+            _persist_events_snapshot(run_id, session)
+        except Exception:
+            pass
+        run_registry.pop(run_id)
+        raise
+
+
 async def run_stream(payload: RunIn, session, user=None) -> AsyncIterator[dict]:
     """P0 SSE 端点薄壳：run_started + translate_events 逐帧包 data:（行为不变）。
 
@@ -231,6 +302,11 @@ async def run_stream(payload: RunIn, session, user=None) -> AsyncIterator[dict]:
     chat 身份），api_token/anon 回退维持既有 admin 语义。"""
     run_id = uuid.uuid4().hex
     from app.aiui.attachments import apply as attachments_apply, backfill
+    from app.services.run_registry import run_registry
+
+    # run-ledger：先注册认领元数据（question 供 run_attach 快照；ledger_wrap 的
+    # fallback register 不带元数据）
+    run_registry.register(run_id, payload.session_id or "", question=payload.message)
 
     try:
         conv = resolve_for_session(session, payload.session_id,
@@ -239,23 +315,25 @@ async def run_stream(payload: RunIn, session, user=None) -> AsyncIterator[dict]:
         yield _frame({"type": "run_error", "error": str(exc)})
         return
     mode = _agent_mode(payload.agent)
-    if mode == "rag" and not conv.kb_id:
-        # P1 Task 6：未绑库的 rag 请求 → 明确引导，绝不静默空检索/500
-        yield _frame({"type": "run_error",
-                      "error": "该会话未绑定知识库，请先在会话设置中选择知识库（PATCH /sessions/{sid} {\"kb\": ...}）"})
-        return
+    if mode == "agent_with_kb":
+        # P2 模式退役（设计 §5.5）：旧 agent 名平滑映射 rag（融合检索不要求绑库）
+        mode = "rag"
     query, att_meta = attachments_apply(session, payload.attachment_ids,
                                         payload.message, user=user)
-    body = ChatIn(conversation_id=conv.id, query=query, mode=mode)
+    body = ChatIn(conversation_id=conv.id, query=query, mode=mode, with_steps=True)
     yield _frame({"type": "run_started", "run_id": run_id, "agent_name": payload.agent})
 
     try:
-        resp = _chat_response(body=body, **_deps(session, user=user))
+        resp = _chat_response(body=body, **_deps(session, user=user),
+                              run_id=run_id, session_id=payload.session_id,
+                              agent_name=payload.agent, tool_mode=payload.tool_mode)
     except Exception as exc:  # 依赖物化失败（如 LLM 未配置 503）→ run_error，无 run_completed
         yield _frame({"type": "run_error", "error": str(exc)[:500]})
         return
 
     if att_meta:
         backfill(session, conv.id, att_meta)  # chat() 已落 user 行 → 回填附件元数据
-    async for ev in translate_events(resp, run_id, approval_mode="hint"):
+    async for ev in ledger_wrap(translate_events(resp, run_id, approval_mode="hint"),
+                                run_id=run_id, session_id=payload.session_id,
+                                session=session):
         yield _frame(ev)

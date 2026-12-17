@@ -251,6 +251,35 @@ def test_ws_chat_full_flow(ws_run):
     assert events[-1]["content"] == "你好！"
 
 
+def test_ws_unbound_rag_fusion_not_error(ws_run, monkeypatch):
+    """终审 I8：WS 未绑库 rag 不再 run_error（P2 全库融合）——曾因 ws.py 残留
+    P1 守卫在真实 UI 上回归过，此测试钉住双通道一致语义。"""
+    from types import SimpleNamespace
+
+    import app.aiui.gateway as g
+
+    captured: dict = {}
+
+    def spy(**kwargs):
+        captured["mode"] = kwargs["body"].mode
+        captured["query"] = kwargs["body"].query
+        return SimpleNamespace(body_iterator=_agen(ws_run["holder"]["frames"]))
+
+    monkeypatch.setattr(g, "_chat_response", spy)
+    ws_run["holder"]["frames"] = [
+        {"event": "delta", "data": json.dumps({"text": "融合"}, ensure_ascii=False)},
+        {"event": "done", "data": json.dumps({"message_id": 1})},
+    ]
+    with ws_run["client"].websocket_connect("/api/chat/ws?token=ws-token") as ws:
+        _ws_chat(ws, "ws-fusion", content="毕业设计流程要求", agent="知识库问答")
+        events = _collect_until(ws)
+    types = [e["type"] for e in events]
+    assert types == ["run_started", "token", "run_completed"], \
+        f"未绑库 rag 不得 run_error（帧序列 {types}）"
+    assert captured["mode"] == "rag", "未绑库 rag 以 mode=rag 进入 gateway（全库融合语义）"
+    assert captured["query"] == "毕业设计流程要求"
+
+
 def test_ws_translation_equivalent_to_core(ws_run):
     """同一 FAKE_V1 下，WS 事件序列 == translate_events 核心序列（双通道等价）。"""
     import asyncio
@@ -452,3 +481,36 @@ def test_ws_abort_unknown_run(ws_bridge):
         ws.send_json({"type": "chat_abort", "run_id": "no-such-run"})
         assert ws.receive_json() == {"type": "chat_abort_result", "status": "not_found",
                                      "run_id": "no-such-run"}
+
+
+# ── tool-permission-mode Task 5：WS chat 消息 tool_mode 透传 ──────────────
+
+
+def test_ws_chat_tool_mode_passthrough(ws_env, monkeypatch):
+    """WS chat 消息顶层 tool_mode → RunIn → _chat_response kwarg。"""
+    from types import SimpleNamespace
+
+    import app.aiui.gateway as g
+
+    captured = {}
+
+    def fake_chat_response(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(body_iterator=_agen([]))
+
+    monkeypatch.setattr(g, "_chat_response", fake_chat_response)
+    monkeypatch.setattr(g, "_deps", lambda session, user=None: {"user": user})
+    ticket = _sign_ticket(ws_env)
+    with ws_env.websocket_connect(f"/api/chat/ws?ticket={ticket}") as ws:
+        ws.send_json({"type": "subscribe", "session_ids": ["ws-tm"]})
+        assert ws.receive_json()["type"] == "subscribed"
+        ws.send_json({"type": "chat", "content": "hi", "session_id": "ws-tm",
+                      "agent_name": "通用智能体", "attachment_ids": None,
+                      "tool_mode": "view"})
+        for _ in range(3):  # 消费少量帧即视为流程已跑（空帧流）
+            try:
+                if ws.receive_json(timeout=2)["type"] == "run_started":
+                    break
+            except Exception:
+                break
+    assert captured.get("tool_mode") == "view"

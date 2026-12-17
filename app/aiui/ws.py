@@ -13,6 +13,7 @@ session_id 事件——终审 C1）。
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 import uuid
 
@@ -20,6 +21,7 @@ from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 
 from app.core.config import get_settings
 from app.db.base import get_session
+from app.services.run_registry import run_registry
 
 ws_router = APIRouter(tags=["aiui-ws"])
 
@@ -205,7 +207,8 @@ def _owned_session(session, principal, sid: str) -> bool:
 async def _ws_chat(conn: Conn, msg: dict, session, run_id: str) -> None:
     """WS chat 全流（身份随连接；附件按身份过滤；事件经 manager 扇出）。"""
     from app.aiui.attachments import apply as attachments_apply, backfill
-    from app.aiui.gateway import RunIn, _agent_mode, _chat_response, _deps, translate_events
+    from app.aiui.gateway import (RunIn, _agent_mode, _chat_response, _deps,
+                                  ledger_wrap, translate_events)
     from app.aiui.session_map import resolve_for_session
     from app.api.schemas import ChatIn
 
@@ -216,7 +219,8 @@ async def _ws_chat(conn: Conn, msg: dict, session, run_id: str) -> None:
     try:
         payload = RunIn(message=message, session_id=session_id,
                         agent=msg.get("agent_name"),
-                        attachment_ids=msg.get("attachment_ids"))
+                        attachment_ids=msg.get("attachment_ids"),
+                        tool_mode=msg.get("tool_mode"))
     except Exception as exc:
         await conn.ws.send_json({"type": "run_error", "run_id": run_id,
                                  "error": f"参数错误: {exc}"[:300],
@@ -230,6 +234,10 @@ async def _ws_chat(conn: Conn, msg: dict, session, run_id: str) -> None:
         return
 
     runs[run_id] = asyncio.current_task()
+    # run-ledger：登记认领元数据（question/client_turn_id 供 run_attach 快照；
+    # ledger_wrap 的 fallback register 不带元数据——必须在这里先注册）
+    run_registry.register(run_id, payload.session_id or "",
+                          question=payload.message, client_turn_id=client_turn_id)
     try:
         # 终审 I1：首帧同样经会话扇出（多订阅者可见）
         await manager.send_to_session(session_id, {
@@ -239,16 +247,14 @@ async def _ws_chat(conn: Conn, msg: dict, session, run_id: str) -> None:
                                    payload.message.strip()[:60] or "新对话",
                                    user=user)
         mode = _agent_mode(payload.agent)
-        if mode == "rag" and not conv.kb_id:
-            await manager.send_to_session(session_id, {
-                "type": "run_error", "run_id": run_id, "session_id": session_id,
-                "error": "该会话未绑定知识库，请先在会话设置中选择知识库"})
-            return
+        # P2 全库融合：未绑库 rag 不再报错，交给 _chat_response 走 kb_service.list_kbs 全库检索
         query, att_meta = attachments_apply(session, payload.attachment_ids,
                                             payload.message, user=user)
-        body = ChatIn(conversation_id=conv.id, query=query, mode=mode)
+        body = ChatIn(conversation_id=conv.id, query=query, mode=mode, with_steps=True)
         try:
-            resp = _chat_response(body=body, **_deps(session, user=user))
+            resp = _chat_response(body=body, **_deps(session, user=user),
+                                  run_id=run_id, session_id=payload.session_id,
+                                  agent_name=payload.agent, tool_mode=payload.tool_mode)
         except Exception as exc:
             await manager.send_to_session(session_id, {
                 "type": "run_error", "run_id": run_id, "session_id": session_id,
@@ -267,11 +273,15 @@ async def _ws_chat(conn: Conn, msg: dict, session, run_id: str) -> None:
         async def _send(ev: dict) -> None:
             await manager.send_to_session(session_id, ev)
 
-        await send_stream_coalesced(session_id,
-                                    translate_events(resp, run_id, approval_mode="pause",
-                                                     client_turn_id=client_turn_id,
-                                                     on_approval=on_approval),
-                                    _send)
+        # aclosing（评审 Important 3）：发送路径异常/取消时确定性关闭 wrapper——
+        # registry 出栈与内层流清理不赌 GC
+        async with contextlib.aclosing(ledger_wrap(translate_events(
+                resp, run_id, approval_mode="pause",
+                client_turn_id=client_turn_id,
+                on_approval=on_approval),
+                run_id=run_id,
+                session_id=payload.session_id, session=session)) as events:
+            await send_stream_coalesced(session_id, events, _send)
     except PermissionError as exc:
         await manager.send_to_session(session_id, {
             "type": "run_error", "run_id": run_id, "session_id": session_id,
@@ -318,6 +328,21 @@ async def chat_ws(websocket: WebSocket, token: str = "", ticket: str = "",
             elif mtype == "ask_response":
                 # ragbase 无 ask（提问）语义；审批决策走 REST /api/approvals。
                 await websocket.send_json({"type": "ask_response_ack"})
+            elif mtype == "run_attach":
+                # run-ledger（transports.ts:827）：刷新页面的标签页认领该会话的活 run——
+                # 归属校验（终审 C3）不通过/无活运行 → 空 runs（不是错误帧）
+                sid = str(msg.get("session_id") or "")
+                snap = (run_registry.snapshot_for_session(sid)
+                        if _owned_session(session, principal, sid) else [])
+                await websocket.send_json({"type": "run_snapshot", "session_id": sid,
+                                           "runs": snap})
+            elif mtype == "run_status":
+                # run-ledger（transports.ts:805）：流断后探测 run 是否仍活——未知/已死
+                # run_id 立即回 active:false（前端 store 当场收尾 turn，不等 60s）
+                rid = str(msg.get("run_id") or "")
+                await websocket.send_json({"type": "run_status", "run_id": rid,
+                                           "session_id": None,
+                                           "active": run_registry.is_alive(rid)})
             elif mtype == "chat":
                 rid = uuid.uuid4().hex
                 task = asyncio.create_task(_ws_chat(conn, msg, session, rid))
