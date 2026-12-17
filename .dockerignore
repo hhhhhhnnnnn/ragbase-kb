@@ -1,0 +1,20 @@
+# 上下文瘦身：镜像只装运行时
+.venv
+.git
+.idea
+.pytest_cache
+.superpowers
+**/__pycache__
+data
+docs
+tests
+ui
+explore
+web
+spike
+*.log
+config.yaml
+.env
+docker-compose.yml
+Dockerfile
+.dockerignore

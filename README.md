@@ -5,16 +5,15 @@
 **v2.0 后端以 LangGraph 原生重建**（回归 M1 钉定的 LangChain 框架选型在 2026 年的正确形态）：
 
 - 对话图 = 自建 `StateGraph`（`app/agent/graph.py`）：agent 节点（`bind_tools`）+ tools 节点（统一执行）+ 条件路由 + rag 检索前置节点；SSE 经 `astream_events(v2)` 映射 v1 兼容协议帧——**前端零改动**。
-- 三模式矩阵（设计文档 Builder 裁定 1）：
-  - `rag`：图内检索前置节点（强制检索）→ 无工具直答；`refs`/`no_hit` 由检索节点经 `dispatch_custom_event` 直发；
-  - `agent_with_kb`：开场不检索；`web_search` + `search_knowledge_base` 由模型自主调用；引用只落库 `refs_json`；
+- 两模式矩阵（P2 起 `agent_with_kb` 退役，请求里出现该 mode 自动映射为 `rag`）：
+  - `rag`：图内检索前置节点（强制检索）→ 无工具直答；**绑定库只检索该库，未绑库检索用户名下全部知识库（全库融合）**；`refs`/`no_hit` 由检索节点经 `dispatch_custom_event` 直发（ref 带 `kb_name` 标注来源库）；
   - `agent`：`web_search`/`get_current_time`/`calculator`，无 KB 语义。
 - 会话记忆（V2-5）：message 表 = 唯一真相源；历史窗口超 token 阈值自动压缩为 `conversation.summary` 注入 system（**永不删除 message 行**）；工具轮数耗尽强制无工具收尾。
 - 多用户（M9 语义不变）：JWT 登录 + 数据隔离 + admin 主密钥旁路；MCP 连接为 admin 托管共享资源（普通用户只读脱敏视图）。
 
 - v2 设计文档：[docs/specs/2026-12-02-v2-backend-design.md](docs/specs/2026-12-02-v2-backend-design.md)（含 Builder 裁定，行为权威）
 - v2 实施计划：[docs/plans/2026-12-02-ragbase-v2-backend.md](docs/plans/2026-12-02-ragbase-v2-backend.md)
-- LangGraph 迁移 spike 证据：[spike/REPORT.md](spike/REPORT.md)
+- P2 设计/计划/账本：`docs/superpowers/specs/`、`docs/superpowers/plans/`、`.superpowers/sdd/` 下 2026-12-15 向量融合批次
 - v1 里程碑文档（架构经验存档）：`docs/specs/`、`docs/plans/` 下 2026-11 系列
 
 ## 安装
@@ -40,7 +39,6 @@ pip install -e ".[dev]"
 | `api_host` | `127.0.0.1` | API 绑定地址 |
 | `api_port` | `8900` | API 端口 |
 | `api_token` | 空 | **admin 主密钥**（脚本/自动化旁路，映射 admin 身份）；空 = 关闭鉴权（本地开发）；环境变量 `RAGBASE_API_TOKEN` 优先，轮换后需重启。M10c(aiui)：配置后随启动页注入前端（免登录通道，等价无鉴权，仅限内网） |
-| `web_mount` | `false` | `true` = 整卷回滚旧 web/ 前端（aiui 下线，`/` 出旧 UI、深链 404、契约路由仍 JSON）；默认 aiui 完全替代 |
 | `jwt_secret` | 空 | M9 JWT 签名密钥；**空 = 每次启动随机生成**（重启后全部登录态失效）并告警；生产必设强随机值 |
 | `session_expire_days` | `7` | 登录会话（JWT）有效期（天） |
 | `embedding_base_url` | `https://embed.example.com/v1` | OpenAI 兼容 Embedding API 地址 |
@@ -48,6 +46,8 @@ pip install -e ".[dev]"
 | `embedding_model` | `bge-large-zh-v1.5` | 当前生效的 Embedding 模型（全库重建时回写 kb.embed_model） |
 | `embedding_batch_size` | `16` | 单批嵌入文本条数 |
 | `embedding_timeout` | `60` | Embedding 请求超时（秒） |
+| `vector_backend` | `faiss` | 向量存储后端：`faiss`（本地文件，默认，本地/测试）或 `pgvector`（产品；需 PG + `vector` 扩展，先跑 `alembic upgrade head` 建表并用 `scripts/migrate_faiss_to_pgvector.py` 迁移存量） |
+| `embedding_dim` | `1024` | Embedding 向量维度（pgvector 列定义与写入校验；换模型为显式运维动作：改列 + 全库 rebuild） |
 | `chunk_size` | `750` | 分块目标长度（字符） |
 | `chunk_overlap` | `150` | 相邻块重叠字符数（必须小于 chunk_size） |
 | `title_enhance` | `true` | Markdown 摄取时把所在标题前置到每块 |
@@ -69,6 +69,8 @@ pip install -e ".[dev]"
 > 鉴权与多用户：`api_token` = admin 主密钥。交互用户走 `POST /api/v1/auth/login`（用户名+密码 → JWT）；首个 admin 由 `python -m app.cli create-admin <用户名>` 引导创建，其余用户由 admin 经 `POST /api/v1/users` 管理。普通用户只见自己的知识库/会话（KB 名寻址：自己 → admin 托管 → 404 不暴露存在性）；MCP 连接为 admin 托管的共享资源（普通用户只读可用且凭据面脱敏）。`/health`、静态页面与 `/docs` 不在鉴权范围内。所有 `/api/*` 的 curl 示例都要加请求头 `-H "Authorization: Bearer <token>"`。
 
 > 数据库迁移：升级代码**不删库**——启动时自动迁移（有版本表 → `upgrade head`，失败阻断启动；全新库 → 建表并标记 head）。v2 延续 v1 alembic 链，存量库原地升级（新增 conversation.summary 列等），`data/` 不动。迁移文件在 `migrations/`。
+
+> **向量后端切换 runbook（pgvector）**：① 部署新版本（仍 `faiss` 后端）→ ② `alembic upgrade head`（建 `kb_vectors`，PG 自动 `CREATE EXTENSION vector`——需超级用户一次性执行；docker 用 `pgvector/pgvector` 镜像）→ ③ 停写窗口跑 `python scripts/migrate_faiss_to_pgvector.py --dry-run` 核对计数 → 实际迁移（整库替换、幂等，脚本前置查 `kb_file` 的 pending/processing 行确保无活跃摄取）→ ④ 配置 `vector_backend: pgvector` 重启（启动守卫：表缺失即启动失败并指路）→ ⑤ 抽查检索命中与分数。分数语义全链路为平方 L2，两后端一致。
 
 ## 快速开始
 
@@ -112,7 +114,7 @@ curl http://127.0.0.1:8900/api/v1/conversations/{cid}/messages
 curl -X DELETE http://127.0.0.1:8900/api/v1/conversations/{cid}   # 尽力清理检查点
 ```
 
-流式问答（SSE，`mode` 默认 `agent_with_kb`）：
+流式问答（SSE，`mode` 默认 `rag`；未绑库时检索用户名下全部知识库）：
 
 ```bash
 curl.exe -N -X POST http://127.0.0.1:8900/api/v1/chat -H "Content-Type: application/json" \
@@ -121,15 +123,15 @@ curl.exe -N -X POST http://127.0.0.1:8900/api/v1/chat -H "Content-Type: applicat
 
 | mode | 行为 |
 |---|---|
-| `rag` | 图内检索前置节点：强制检索并把引用块注入 system；无工具，不产生 tool 事件 |
+| `rag` | 图内检索前置节点：强制检索并把引用块注入 system；绑定库单库锁定、未绑库全库融合；无工具，不产生 tool 事件 |
 | `agent` | 纯工具循环（内置工具 + MCP 合流），不做检索 |
-| `agent_with_kb` | `search_knowledge_base` 作为模型自主工具（可多轮、可不检索）；引用取**最后一次**检索落库 `refs_json` |
+| `agent_with_kb` | **已退役**：请求传入自动映射为 `rag`（历史客户端兼容；resume 历史审批轮仍挂全库版 `kb_search` 工具） |
 
 SSE 事件契约（与 v1 逐字段兼容，前端零改动）：
 
 | 事件 | data 形状 | 说明 |
 |---|---|---|
-| `refs` | `{"refs": [{"chunk_id", "file_id", "filename", "title", "score"}, ...]}` | rag 模式检索命中时最先下发 |
+| `refs` | `{"refs": [{"chunk_id", "file_id", "filename", "title", "score", "kb_name"?}, ...]}` | rag 模式检索命中时最先下发；全库融合时 `kb_name` 标注来源库（aiui `references` 帧透传为「库名 · 文件名」） |
 | `no_hit` | `{}` | rag 模式零命中/闲聊/库被删时取代 refs |
 | `delta` | `{"text": "<增量文本>"}` | LLM 增量输出，可多帧 |
 | `tool_call` | `{"name": "...", "args": {...}}` | Agent 决定调用某工具（agent / agent_with_kb） |
@@ -147,12 +149,13 @@ SSE 事件契约（与 v1 逐字段兼容，前端零改动）：
 
 ## AIUI 前端（M10c，默认界面）
 
-默认前端为 **PraisonAIUI**（React 19 + Vite 7，源码 `ui/praisonai-ui-frontend/`，MIT），经 `app/aiui/` 网关包接入：`POST /run` 直接调用既有 chat 路由函数并把 v1 SSE 帧翻译为 aiui wire 事件；会话桥接（前端 UUID ↔ 会话 id，`aiui_session_map` 表）；静态产物由 SPA 注入伺服（`app/aiui_static/`，gitignore）。旧 `web/` 前端默认下线（`web_mount: false`）；设 `true` 整卷回滚（`/` 出旧 UI、深链 404、契约路由仍 JSON 可用）。
+默认前端为 **PraisonAIUI**（React 19 + Vite 7，源码 `ui/praisonai-ui-frontend/`，MIT），经 `app/aiui/` 网关包接入：`POST /run` 直接调用既有 chat 路由函数并把 v1 SSE 帧翻译为 aiui wire 事件；会话桥接（前端 UUID ↔ 会话 id，`aiui_session_map` 表）；静态产物由 SPA 注入伺服（`app/aiui_static/`，gitignore）。legacy `web/` 前端已随 P3 删除（`web_mount` 配置项一并移除）；未匹配 GET 恒由 aiui SPA 兜底，`/api/*` 契约路由不变。
 
 - **免登录通道**：`api_token` 配置后随启动 HTML 注入前端 token 存储（sessionStorage）——等价于无鉴权，**仅限 localhost/内网部署**；不配置则前端 `/api/*` 契约全部 401。非 `/api` 的破坏性路由（`/run`、`/sessions*`）同样要求 Bearer。
 - **构建同步**：`python scripts/sync_aiui_ui.py`（前端 `npm ci --ignore-scripts` 需 Node 22+；代理拦截 GitHub 直链包时加 `NODE_OPTIONS=--use-system-ca`）；`--copy-only` 跳过构建只复制 dist。
 - **P0 边界**（P1 路线见计划文档）：审批名单内工具在 aiui 通道只出可见暂停提示（SSE 单向无审批应答，闭环 = P1 WS）；聊天附件字段被忽略（上传走 KB 摄取 API）；会话改名/消息反馈为 200 no-op；引用来源显示文件名 chip（无文件预览端点，不可点击）。
-- **会话语义**：aiui 会话均为不绑知识库（选「知识库问答」agent 时检索空库）；从旧前端创建的会话在列表可见，点开后续聊直接延续原会话。
+- **会话语义**：aiui 会话默认不绑知识库——「知识库问答」agent 未绑库时**检索用户名下全部知识库（全库融合）**，绑库后单库锁定（侧栏行操作「锁定知识库」）；从旧前端创建的会话在列表可见，点开后续聊直接延续原会话。
+- **界面主题**：调色板内置 Pro 靛蓝/蓝/青/石墨四预设（命令面板切换，localStorage 记忆，明暗独立）；**默认预设为 Pro 石墨**（ragbase 从未主动选过上游的 indigo 默认）。全部页面（含 MCP 连接、技能）走 token 绘制，随预设与明暗即时切换。
 
 ## MCP 工具生态
 
@@ -168,17 +171,39 @@ curl -X POST http://127.0.0.1:8900/api/v1/mcp -H "Content-Type: application/json
 
 规则：重名 409；stdio 缺 `command` / sse|http 缺 `url` → 422；`server_name`/`transport` 建立后不可改；`server_name` 只允许 `[A-Za-z0-9_-]`（拼进工具名）。工具合流：`agent`/`agent_with_kb` 模式对话开始时对每个 enabled server 建连、`list_tools`、包装为 langchain 工具并入图（命名 `mcp_{server}_{tool}`，撞名跳过并告警）。**请求级生命周期**，断连兜底关闭；单 server 失败 → `mcp_warning` 并跳过。
 
-## 控制台前端
+## 技能（P3）
 
-React 18 + Vite + TypeScript，代码在 `web/`（Node ≥18）。开发：后端 8900 + `cd web && npm run dev`（Vite 代理 /api，http://localhost:5173）。生产：`npm run build` 后由 FastAPI 挂载 `web/dist`（存在才挂载），打开 http://127.0.0.1:8900/ 即控制台（纸感浅色主题，全屏登录页）。
+用户可管理的技能指令包（`skills` 表，own 隔离；`user_id=0` 为 api_token 免登录通道的共享池）。agent（两模式中的 `agent`）对话时 system 注入启用技能的「名称+描述」清单，模型判断任务匹配时调用 `load_skill` 工具加载正文执行——**两段式注入**，上下文成本只随技能数线性、调用序列落 `tool_calls_json` 可追溯。
 
-行为约定：agent / agent_with_kb 的引用卡在回答完成后经消息回读补齐（refs 仅落库不在流上）；工具结果不落库（历史工具卡只显示名字与参数）；流式中切换会话即中断，已生成部分由后端落库。
+```bash
+curl -X POST http://127.0.0.1:8900/api/v1/skills -H "Content-Type: application/json" -d '{
+  "name": "deploy-runbook", "description": "部署失败时的标准排查顺序", "content": "## 排查顺序\n1. 端口 …"
+}'
+curl -X PATCH http://127.0.0.1:8900/api/v1/skills/1/enabled -H "Content-Type: application/json" -d '{"enabled": false}'
+```
+
+规则：`name` 允许中文/字母数字`_-`（1–64）且每用户唯一（重名 409）；`description` ≤200（清单一行）；`content` 1–32_000 字符（超限 422）；他人技能一律 404。前端「技能」页管理（创建/编辑/删除/启停）。rag 模式不注入技能（无工具执行面）。
+
+## Run 台账（P4）
+
+每次 agent 执行（用户一条消息触发的完整执行，三通道统一登记）落 `run` 表：mode/agent/status/token 用量/时长/事件快照（`events_json`，仅非 token 事件，截 64KB）。状态词表与前端 `RunStatus` 五值一致：`running / waiting / completed / failed / cancelled`（审批暂停 = `waiting`，resume 复用同 run 行）。
+
+| 端点 | 说明 |
+|---|---|
+| `GET /api/runs?after&agent&limit` | RunSummary 列表（新→旧，`after`=run id 增量游标）；非 admin 只见本人 |
+| `GET /api/runs/{id}` | RunDetail（含 `steps` 步骤时间线 / `model` / `tokensIn` / `tokensOut`）；跨用户 404 |
+| `GET /api/runs/kpis?window=today\|24h\|7d` | runs / runsDelta / successRate（cancelled 排除）/ p50Ms / p95Ms |
+| `GET /api/runs/agents` | 活 run 分组（running/waiting）+ 今日历史（idle + tokensToday） |
+
+WS 补充两个消息（`/api/chat/ws`）：`{type:"run_attach", session_id}` → `run_snapshot`（刷新页面认领活 run，含逐帧 `seq` 事件回放；未归属/无活运行 → 空 `runs`）；`{type:"run_status", run_id}` → `{active}`（未知/已死 run 立即 `false`，前端当场收尾 turn）。
+
+步骤树：aiui 通道请求携带 `with_steps`（gateway/WS 恒 true；v1 契约直连默认 false，**默认帧序列与 v1 逐帧一致**）→ 图节点映射 `step_start/step_end`（retrieve→检索知识库 / agent→生成回答 / approve→等待审批 / finish→收尾；tools 节点不发——工具已有 `tool_call/tool_result` 帧）。前端任务看板/运行检查器/命令栏经 manifest 插件记录 `builtin.run-ledger` 消费以上端点。registry 为进程内存（重启后 run_status 报死，前端即收尾；checkpoint 仅保护审批暂停态）。
 
 ## 测试与质量门禁
 
 ```bash
-python -m pytest            # 后端 117 项
-cd web && npx vitest run    # 前端（SSE 解析/消息 reducer 等纯函数）
+python -m pytest --timeout=60 --timeout-method=thread   # 后端
+cd ui/praisonai-ui-frontend && node scripts/run-tests.mjs   # 前端
 ```
 
 一键门禁（后端测试 → 前端测试 → 生产构建，任一失败非零退出）：
@@ -202,8 +227,7 @@ ragbase/
 │   ├── db/            # SQLAlchemy models + 三态 init_db
 │   └── core/          # config(yaml) / logger
 ├── migrations/        # alembic 链（v1 延续，存量库原地升级）
-├── spike/             # LangGraph 迁移 spike（REPORT.md = 硬约束证据）
-├── web/               # 控制台前端（v2 零改动）
+├── ui/praisonai-ui-frontend/  # PraisonAIUI 前端源码（React 19 + Vite 7；app/aiui_static 为构建产物）
 ├── data/              # 运行时数据（git 忽略）：sqlite / uploads / vectorstores / logs
-└── tests/             # pytest 117 项（含 fakes：BaseChatModel 合同 FakeChat / 确定性 FakeEmbedder）
+└── tests/             # pytest（含 fakes：BaseChatModel 合同 FakeChat / 确定性 FakeEmbedder）
 ```

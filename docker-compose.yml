@@ -1,0 +1,47 @@
+# ragbase 生产编排：app + PostgreSQL(pgvector)
+# 两种形态任选：
+#   A. 轻量单容器：注释掉 db 服务，app 用 SQLite（RAGBASE_DATABASE_URL 默认值）+
+#      RAGBASE_VECTOR_BACKEND=faiss，数据全在 appdata 卷里
+#   B. 产品形态（本文件默认）：PG 持久化 + pgvector 向量后端，对齐现有生产切换
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ragbase
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 里设置 POSTGRES_PASSWORD}
+      POSTGRES_DB: ragbase
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ragbase -d ragbase"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8900:8900"
+    env_file:
+      - .env
+    environment:
+      # 容器内必须绑 0.0.0.0（默认 127.0.0.1 只收本机回环，映射端口后外部连不上）
+      RAGBASE_API_HOST: 0.0.0.0
+      RAGBASE_API_PORT: "8900"
+      RAGBASE_DATABASE_URL: postgresql+psycopg://ragbase:${POSTGRES_PASSWORD}@db:5432/ragbase
+      RAGBASE_VECTOR_BACKEND: pgvector
+      # embedding_dim 必须与所选嵌入模型一致（pgvector 列维度启动守卫会校验）
+      RAGBASE_EMBEDDING_DIM: "1024"
+    volumes:
+      - appdata:/app/data
+      # 配置文件只读挂载（密钥不入镜像）；也可以完全不挂、全部走 .env 的 RAGBASE_*
+      - ./config.yaml:/app/config.yaml:ro
+
+volumes:
+  pgdata:
+  appdata:

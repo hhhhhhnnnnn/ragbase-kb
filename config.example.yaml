@@ -27,9 +27,6 @@ api_token: ""
 # jwt_secret: M9 JWT 签名密钥。空 = 每次启动随机生成（重启后全部会话失效）并告警
 jwt_secret: ""
 
-# web_mount: true = 整卷回滚旧 web/ 前端（aiui 前端下线，契约路由仍 JSON 可用）；
-# false（默认）= aiui 前端完全替代。两前端同屏并存不可行（资产路径冲突）
-web_mount: false
 
 # ── P1 聊天附件 ──────────────────────────────────────────────
 
@@ -106,3 +103,12 @@ memory_keep_messages: 6
 # 会先暂停待审：前端出审批卡，批准=真实执行并回灌结果，拒绝=模型收到拒绝文本；
 # 裁决经 /api/v1/chat/resume 续跑同一轮
 approval_tools: []
+
+# vector_backend: 向量存储后端：faiss（默认，本地文件索引，本地/测试）或 pgvector（产品；
+#   需 PG + vector 扩展：先 alembic upgrade head 建 kb_vectors 表，再用
+#   scripts/migrate_faiss_to_pgvector.py 迁移存量；详见 README 向量后端切换 runbook）
+vector_backend: "faiss"
+
+# embedding_dim: Embedding 向量维度（pgvector 列定义与写入校验；换不同维度模型时
+#   pgvector 需先 ALTER kb_vectors.embedding 列维度 + 全库 rebuild）
+embedding_dim: 1024

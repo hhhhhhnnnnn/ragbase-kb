@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>工具权限模式 · 原型 · ragbase</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,500;6..72,600&family=Source+Sans+3:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  /* Paper look tokens — values from ui/praisonai-ui-frontend/src/styles/paper.css (DESIGN.md) */
+  :root{
+    --paper:#f6f3ec; --sidebar:#eee9df; --card:#fffdf8;
+    --ink:#1f1c17; --text2:#47423a; --text3:#6b655a;
+    --hairline:#e4ded2; --stroke:#d6cebf;
+    --row-active:#e4ded1; --bubble:#ebe6db; --code:#f4f0e7;
+    --accent:#2d4f86; --accent-fg:#ffffff; --accent-soft:#e6ebf3;
+    /* 语义软填充 = 对应语义色 α 混合（token 规则 --ui-*-soft 12–14%；warning 在 paper 底按 AA 4.5:1 校准为 10%） */
+    --success:#3b6a35; --success-soft:rgba(59,106,53,.13);
+    --warning:#8a5a12; --warning-soft:rgba(138,90,18,.10);
+    --danger:#a3362b; --danger-soft:rgba(163,54,43,.13);
+    /* fill 阶 = ink 的 α 阶（token 规则 --ui-fill-1..4；此 α 在 paper 上实测 ≈#eae8e0/#ebe7dd） */
+    --fill-3:rgba(31,28,23,.055); --fill-4:rgba(31,28,23,.035);
+    --font-sans:"Source Sans 3",system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+    --font-display:"Newsreader","Source Sans 3",system-ui,"Microsoft YaHei",serif;
+    --font-mono:"JetBrains Mono",ui-monospace,Consolas,monospace;
+    --dur:120ms;
+  }
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  html{height:100%}
+  body{
+    min-height:100dvh;background:var(--paper);color:var(--ink);
+    font:400 15px/1.5 var(--font-sans);
+    -webkit-font-smoothing:antialiased;
+  }
+  button,input,textarea{font:inherit;color:inherit}
+  .visually-hidden{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+
+  .app{display:flex;height:100dvh}
+
+  /* ── Sidebar (256px, sunken) ─────────────────────────── */
+  .sidebar{
+    width:256px;flex:none;background:var(--sidebar);
+    border-right:1px solid var(--hairline);
+    display:flex;flex-direction:column;padding:12px 10px;gap:12px;
+  }
+  .brand{display:flex;align-items:center;gap:10px;padding:4px 8px}
+  .brand-tile{
+    width:24px;height:24px;border-radius:7px;background:var(--ink);color:var(--card);
+    font:500 15px/24px var(--font-display);text-align:center;flex:none;
+  }
+  .brand-name{font-size:14px;font-weight:600;letter-spacing:-.01em}
+  .new-chat{
+    height:36px;border:none;border-radius:8px;background:var(--accent);color:var(--accent-fg);
+    font-size:14px;font-weight:500;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;
+    transition:filter var(--dur) ease;
+  }
+  .new-chat:hover{filter:brightness(1.06)}
+  .nav-label{font-size:13px;font-weight:600;color:var(--text3);padding:4px 8px 2px}
+  .session-list{display:flex;flex-direction:column;gap:2px;overflow:auto}
+  .session{
+    height:32px;border:none;background:none;border-radius:8px;text-align:left;
+    padding:0 10px;font-size:14px;color:var(--text2);cursor:pointer;white-space:nowrap;
+    overflow:hidden;text-overflow:ellipsis;transition:background var(--dur) ease;
+  }
+  .session:hover{background:var(--fill-3)}
+  .session[aria-current="page"]{background:var(--row-active);color:var(--ink);font-weight:500}
+  .sidebar-foot{margin-top:auto;display:flex;align-items:center;gap:10px;padding:8px 8px 0;border-top:1px solid var(--hairline)}
+  .avatar{width:24px;height:24px;border-radius:6px;background:var(--accent-soft);color:var(--accent);font-size:12px;font-weight:600;display:grid;place-items:center;flex:none}
+  .foot-name{font-size:13px;color:var(--text2);font-weight:500}
+
+  /* ── Main / header (48px) ────────────────────────────── */
+  .main{flex:1;min-width:0;display:flex;flex-direction:column}
+  .header{
+    height:48px;flex:none;display:flex;align-items:center;gap:12px;
+    padding:0 20px;border-bottom:1px solid var(--hairline);
+  }
+  .page-title{font:600 17px/1.2 var(--font-display);letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
+  .proto-chip{
+    font-size:12px;color:var(--text3);background:var(--fill-3);
+    border-radius:999px;padding:2px 9px;white-space:nowrap;
+  }
+  .header-spacer{flex:1}
+
+  /* ── 工具权限分段选择器（主角） ─────────────────────── */
+  .mode-switch{
+    border:none;display:flex;align-items:center;gap:2px;
+    background:var(--fill-3);border-radius:8px;padding:2px;
+  }
+  .mode-opt{position:relative;display:flex}
+  .mode-opt input{position:absolute;inset:0;opacity:0;cursor:pointer;margin:0}
+  .mode-opt span{
+    display:flex;align-items:center;gap:6px;height:28px;padding:0 12px;border-radius:6px;
+    font-size:13px;font-weight:500;color:var(--text2);cursor:pointer;white-space:nowrap;
+    border:1px solid transparent;transition:background var(--dur) ease,color var(--dur) ease;
+    user-select:none;
+  }
+  .mode-opt span svg{width:14px;height:14px;flex:none}
+  .mode-opt:hover span{background:var(--fill-4)}
+  .mode-opt input:checked + span{background:var(--accent-soft);color:var(--accent);border-color:transparent}
+  .mode-opt input:focus-visible + span{outline:2px solid var(--accent);outline-offset:2px}
+
+  /* ── Mode hint line ─────────────────────────────────── */
+  .mode-hint{
+    display:flex;align-items:center;gap:7px;width:760px;max-width:100%;margin:14px auto 0;
+    padding:0 24px;font-size:13px;color:var(--text3);
+  }
+  .mode-hint svg{width:14px;height:14px;flex:none;color:var(--accent)}
+  .mode-hint strong{color:var(--text2);font-weight:600;white-space:nowrap}
+
+  /* ── Thread (760px reading column) ──────────────────── */
+  .thread{flex:1;overflow:auto;min-height:0}
+  .thread-col{max-width:760px;margin:0 auto;padding:20px 24px 24px;display:flex;flex-direction:column;gap:16px}
+  .msg{display:flex;flex-direction:column;gap:4px}
+  .msg-meta{font-size:12px;color:var(--text3)}
+  .msg-assistant{max-width:100%}
+  .msg-assistant .prose{font-size:15px;line-height:1.55;color:var(--ink)}
+  .msg-assistant .prose + .prose{margin-top:8px}
+  .msg-user{align-items:flex-end}
+  .bubble{
+    background:var(--bubble);border-radius:16px;padding:8px 14px;
+    max-width:70%;font-size:15px;line-height:1.5;
+  }
+
+  /* 工具行（折叠行样式）：与其展开物共享右缘（同 560px），chevron 正下方即面板右缘 */
+  .tool-row{
+    display:flex;align-items:center;gap:8px;height:36px;padding:0 4px;
+    font-size:13px;color:var(--text2);max-width:560px;
+  }
+  .tool-row svg{width:15px;height:15px;color:var(--text3);flex:none}
+  .tool-name{font-family:var(--font-mono);font-size:12.5px;font-weight:500;color:var(--ink)}
+  .tool-chevron{margin-left:auto;width:14px;height:14px;color:var(--text3)}
+  .pill{
+    display:inline-flex;align-items:center;gap:6px;border-radius:999px;
+    font-size:12px;font-weight:500;padding:2px 9px;white-space:nowrap;
+  }
+  .pill::before{content:"";width:6px;height:6px;border-radius:999px;background:currentColor}
+  .pill.waiting{background:var(--warning-soft);color:var(--warning)}
+  .pill.done{background:var(--success-soft);color:var(--success)}
+  .chip{
+    display:inline-flex;align-items:center;border-radius:999px;font-size:12px;
+    padding:2px 9px;white-space:nowrap;background:var(--accent-soft);color:var(--accent);font-weight:500;
+  }
+  .duration{font-size:12px;color:var(--text3);font-variant-numeric:tabular-nums}
+
+  /* 审批卡（一道 hairline，无阴影） */
+  .approval-card{
+    border:1px solid var(--hairline);border-radius:12px;padding:16px;
+    display:flex;flex-direction:column;gap:10px;max-width:560px;
+  }
+  .approval-title{font-size:14px;font-weight:600}
+  .approval-body{font-size:14px;color:var(--text2)}
+  .approval-body code{
+    font-family:var(--font-mono);font-size:12.5px;background:var(--code);
+    border:1px solid var(--hairline);border-radius:4px;padding:1px 5px;
+  }
+  .approval-args{
+    font-family:var(--font-mono);font-size:12.5px;line-height:1.6;color:var(--text2);
+    background:var(--code);border-radius:8px;padding:8px 12px;
+  }
+  .approval-actions{display:flex;align-items:center;gap:8px;margin-top:2px}
+  .btn{
+    height:32px;border-radius:8px;font-size:14px;font-weight:500;cursor:pointer;
+    display:inline-flex;align-items:center;justify-content:center;padding:0 14px;
+    transition:filter var(--dur) ease,background var(--dur) ease;border:none;
+  }
+  .btn-default{background:var(--accent);color:var(--accent-fg)}
+  .btn-default:hover{filter:brightness(1.06)}
+  .btn-outline{background:none;border:1px solid var(--stroke);color:var(--ink)}
+  .btn-outline:hover{background:var(--fill-4)}
+  .approval-note{margin-left:auto;font-size:12px;color:var(--text3)}
+
+  /* 工具结果块 */
+  .tool-result{border:1px solid var(--hairline);border-radius:12px;overflow:hidden;max-width:560px}
+  .tool-result-head{
+    height:32px;display:flex;align-items:center;padding:0 12px;gap:8px;
+    background:var(--code);border-bottom:1px solid var(--hairline);
+    font-family:var(--font-mono);font-size:12px;font-weight:500;color:var(--text3);
+  }
+  .tool-result-body{
+    font-family:var(--font-mono);font-size:12.5px;line-height:1.7;color:var(--text2);
+    background:var(--card);padding:10px 12px;white-space:pre;overflow-x:auto;
+  }
+  .st-ok{color:var(--success)} .st-warn{color:var(--warning)} .st-fail{color:var(--danger)}
+  .run-id{color:var(--text3)}
+
+  /* 仅查看：停用提示 */
+  .tool-blocked{
+    display:flex;align-items:center;gap:8px;border-radius:8px;
+    background:var(--fill-3);padding:10px 12px;font-size:13px;color:var(--text2);max-width:560px;
+  }
+  .tool-blocked svg{width:15px;height:15px;color:var(--text3);flex:none}
+  .kb-tag{
+    display:inline-flex;align-items:center;gap:6px;border-radius:999px;
+    background:var(--success-soft);color:var(--success);font-size:12px;font-weight:500;padding:2px 9px;
+    width:fit-content;
+  }
+  .kb-tag svg{width:12px;height:12px}
+
+  /* ── Composer ───────────────────────────────────────── */
+  .composer-wrap{flex:none;padding:8px 24px 16px}
+  .composer{
+    /* 760px 读物列 − 两侧 24px 内距 = 712px，与消息列内容左右缘共线 */
+    max-width:712px;margin:0 auto;background:var(--card);
+    border:1px solid var(--hairline);border-radius:16px;box-shadow:0 1px 2px rgba(31,28,23,.06);
+    padding:8px 10px;display:flex;align-items:flex-end;gap:8px;
+  }
+  .icon-btn{
+    width:32px;height:32px;flex:none;border:none;background:none;border-radius:8px;
+    display:grid;place-items:center;color:var(--text3);cursor:pointer;transition:background var(--dur) ease;
+  }
+  .icon-btn:hover{background:var(--fill-3)}
+  .icon-btn svg{width:16px;height:16px}
+  .composer textarea{
+    flex:1;min-width:0;border:none;background:none;resize:none;
+    font-size:15px;line-height:1.5;padding:6px 2px;outline:none;color:var(--ink);
+  }
+  .composer textarea::placeholder{color:var(--text3)}
+  .kbd{
+    display:inline-flex;align-items:center;height:20px;padding:0 6px;flex:none;margin-bottom:6px;
+    border:1px solid var(--hairline);border-radius:4px;background:var(--card);
+    font-family:var(--font-mono);font-size:12px;color:var(--text3);
+  }
+  .send{
+    width:32px;height:32px;flex:none;border:none;border-radius:8px;margin-bottom:0;
+    background:var(--accent);color:var(--accent-fg);display:grid;place-items:center;cursor:pointer;
+    transition:filter var(--dur) ease;
+  }
+  .send:hover{filter:brightness(1.06)}
+  .send svg{width:16px;height:16px}
+
+  /* ── 场景切换 ───────────────────────────────────────── */
+  .scenario{display:none}
+  .scenario.is-active{display:flex;flex-direction:column;gap:16px;animation:fade .16s ease}
+  @keyframes fade{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+  @media (prefers-reduced-motion:reduce){.scenario.is-active{animation:none}}
+
+  /* ── Mobile ─────────────────────────────────────────── */
+  @media (max-width:768px){
+    .sidebar{display:none}
+    .header{padding:0 14px;gap:8px}
+    .page-title{display:none}  /* 窄屏让位给选择器 */
+    .proto-chip{display:none}
+    .mode-opt span{padding:0 9px;gap:5px}
+    .thread-col,.mode-hint{padding-left:14px;padding-right:14px}
+    .composer-wrap{padding:8px 14px 12px}
+    .composer textarea{font-size:16px}
+    .bubble{max-width:85%}
+    .approval-card,.tool-result,.tool-blocked{max-width:100%}
+    .kbd{display:none}
+  }
+</style>
+</head>
+<body data-mode="ask">
+<div class="app">
+
+  <aside class="sidebar" aria-label="会话侧栏">
+    <div class="brand"><div class="brand-tile" aria-hidden="true">P</div><div class="brand-name">ragbase</div></div>
+    <button class="new-chat" type="button">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      新对话
+    </button>
+    <div class="nav-label">今天</div>
+    <nav class="session-list" aria-label="会话列表">
+      <button class="session" aria-current="page" type="button">权限模式演示</button>
+      <button class="session" type="button">知识库导入排错</button>
+      <button class="session" type="button">运行台账问答</button>
+      <div class="nav-label" style="padding-top:10px">更早</div>
+      <button class="session" type="button">MCP 工具配置</button>
+      <button class="session" type="button">部署检查清单</button>
+    </nav>
+    <div class="sidebar-foot"><div class="avatar" aria-hidden="true">A</div><div class="foot-name">admin</div></div>
+  </aside>
+
+  <div class="main">
+    <header class="header">
+      <h1 class="page-title">权限模式演示</h1>
+      <span class="proto-chip">情景原型 · 切换右侧档位查看对应行为</span>
+      <div class="header-spacer"></div>
+
+      <fieldset class="mode-switch" id="mode-switch" aria-describedby="mode-hint">
+        <legend class="visually-hidden">工具权限</legend>
+        <label class="mode-opt" for="mode-view" id="mode-view-opt">
+          <input id="mode-view" type="radio" name="mode" value="view">
+          <span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+            仅查看
+          </span>
+        </label>
+        <label class="mode-opt" for="mode-ask" id="mode-ask-opt">
+          <input id="mode-ask" type="radio" name="mode" value="ask" checked>
+          <span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2.2-3 4"/><path d="M12 17h.01"/></svg>
+            每次询问
+          </span>
+        </label>
+        <label class="mode-opt" for="mode-allow" id="mode-allow-opt">
+          <input id="mode-allow" type="radio" name="mode" value="allow">
+          <span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 4 5.5V11c0 5.2 8 11 8 11s8-5.8 8-11V5.5L12 2Z"/><path d="m9 11.5 2 2 4-4.5"/></svg>
+            完全同意
+          </span>
+        </label>
+      </fieldset>
+    </header>
+
+    <p class="mode-hint" id="mode-hint" role="status"></p>
+
+    <div class="thread">
+      <div class="thread-col">
+
+        <div class="msg msg-assistant">
+          <div class="prose">你好，我是 ragbase 助手。下面演示同一条请求「帮我看看最近的运行台账记录」在三种工具权限档位下的不同行为。</div>
+        </div>
+
+        <div class="msg msg-user">
+          <div class="bubble">帮我看看最近的运行台账记录</div>
+        </div>
+
+        <!-- 场景 1：仅查看 -->
+        <div class="scenario" data-mode="view">
+          <div class="tool-blocked">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.9 4.24A9.1 9.1 0 0 1 12 4c6.5 0 10 8 10 8a17.3 17.3 0 0 1-2.16 2.93M6.61 6.61A13.5 13.5 0 0 0 2 12s3.5 8 10 8a9.7 9.7 0 0 0 5.39-1.61"/><path d="M3 3l18 18"/></svg>
+            工具调用已在「仅查看」模式下停用——本次请求没有执行任何工具
+          </div>
+          <span class="kb-tag">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg>
+            知识库检索 · 正常可用
+          </span>
+          <div class="msg msg-assistant">
+            <div class="prose">好的。当前会话为「仅查看」模式，我不会调用任何工具（内置工具、MCP、技能均已停用），以下回答仅基于知识库检索与对话内容。</div>
+            <div class="prose">运行台账记录位于「运行记录」页面：每次对话运行都会登记为一条记录，包含状态（等待中 / 已完成 / 失败 / 已取消）、提问内容与事件序号。你可以直接在该页面按会话筛选查看。</div>
+          </div>
+        </div>
+
+        <!-- 场景 2：每次询问 -->
+        <div class="scenario is-active" data-mode="ask">
+          <div class="tool-row">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4.5 4.5 0 0 0-6.09 6.04L3 18v3h3l5.66-5.61A4.5 4.5 0 0 0 17.7 9.3l-2.82 2.82-2.12-.71-.71-2.12 2.65-2.99Z"/></svg>
+            <span class="tool-name">runs.list</span>
+            <span class="pill waiting">等待审批</span>
+            <svg class="tool-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+          </div>
+          <div class="approval-card">
+            <div class="approval-title">工具执行审批</div>
+            <div class="approval-body">助手请求调用 <code>runs.list</code>（列出最近的运行台账记录）。</div>
+            <div class="approval-args">{ "limit": 5 }</div>
+            <div class="approval-actions">
+              <button class="btn btn-default" type="button">同意执行</button>
+              <button class="btn btn-outline" type="button">拒绝</button>
+              <span class="approval-note">仅对本次调用生效</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 场景 3：完全同意 -->
+        <div class="scenario" data-mode="allow">
+          <div class="tool-row">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4.5 4.5 0 0 0-6.09 6.04L3 18v3h3l5.66-5.61A4.5 4.5 0 0 0 17.7 9.3l-2.82 2.82-2.12-.71-.71-2.12 2.65-2.99Z"/></svg>
+            <span class="tool-name">runs.list</span>
+            <span class="chip">自动放行</span>
+            <span class="pill done">已完成</span>
+            <span class="duration">0.4s</span>
+            <svg class="tool-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg>
+          </div>
+          <div class="tool-result">
+            <div class="tool-result-head">runs.list · 结果（5 条）</div>
+            <div class="tool-result-body"><span class="run-id">#14</span>  <span class="st-ok">已完成</span>   10:52:31  查询最近运行台账
+<span class="run-id">#13</span>  <span class="st-ok">已完成</span>   10:31:07  导入知识库文档
+<span class="run-id">#12</span>  <span class="st-ok">已完成</span>   09:41:44  知识库检索问答
+<span class="run-id">#11</span>  <span class="st-warn">等待中</span>   09:38:12  生成项目周报
+<span class="run-id">#10</span>  <span class="st-fail">失败</span>     09:12:03  批量向量化（超时）</div>
+          </div>
+          <div class="msg msg-assistant">
+            <div class="prose">最近的运行台账如下（共 5 条）：3 条已完成，1 条等待中（#11 生成项目周报），1 条失败（#10 批量向量化，原因是超时）。需要我查看 #10 的失败详情吗？</div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <div class="composer-wrap">
+      <div class="composer">
+        <button class="icon-btn" type="button" aria-label="添加附件">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+        </button>
+        <textarea rows="1" placeholder="输入消息，Enter 发送…"></textarea>
+        <span class="kbd">Enter ⏎</span>
+        <button class="send" type="button" aria-label="发送">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function(){
+    var hintEl = document.getElementById('mode-hint');
+    var icons = {
+      view:   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
+      ask:    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2.2-3 4"/><path d="M12 17h.01"/></svg>',
+      allow:  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 4 5.5V11c0 5.2 8 11 8 11s8-5.8 8-11V5.5L12 2Z"/><path d="m9 11.5 2 2 4-4.5"/></svg>'
+    };
+    var hints = {
+      view:  '<strong>仅查看</strong>：助手不会调用任何工具（内置工具、MCP、技能全部停用），仅基于对话与知识库检索作答。',
+      ask:   '<strong>每次询问</strong>：审批名单内的工具，每次调用前都会先征求你的同意（默认档）。',
+      allow: '<strong>完全同意</strong>：审批名单内的工具直接执行，不再打断对话。'
+    };
+    function setMode(mode){
+      document.body.dataset.mode = mode;
+      document.querySelectorAll('.scenario').forEach(function(s){
+        s.classList.toggle('is-active', s.dataset.mode === mode);
+      });
+      hintEl.innerHTML = icons[mode] + hints[mode];
+    }
+    document.querySelectorAll('input[name="mode"]').forEach(function(r){
+      r.addEventListener('change', function(e){ setMode(e.target.value); });
+    });
+    setMode('ask');
+  })();
+</script>
+</body>
+</html>
