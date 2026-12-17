@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, ForeignKey, SmallInteger, String, Text, UniqueConstraint, func, text
+from sqlalchemy import JSON, DateTime, ForeignKey, Index, SmallInteger, String, Text, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -70,6 +70,9 @@ class Conversation(Base):
     kb_id: Mapped[int | None] = mapped_column(ForeignKey("kb.id"), nullable=True)
     user_id: Mapped[int] = mapped_column(default=0)  # 0 = 系统托管
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)  # M10a 滚动摘要（压缩早轮次的结论）
+    # 工具权限三档模式（tool-permission-mode 计划）：'ask'(默认=现状审批) | 'allow'(名单直接执行) | 'view'(不装配任何工具)；
+    # 模式真源在本列——请求显式携带 tool_mode 时更新（chat()），未携带沿用现值
+    tool_mode: Mapped[str] = mapped_column(String(16), default="ask", server_default="ask")
     create_time: Mapped[datetime] = mapped_column(DateTime, default=func.now())
 
 
@@ -121,6 +124,26 @@ class MCPConnection(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class Skill(Base):
+    """P3 技能指令包：agent 两段式注入的「可管理知识」——system 只注入清单
+    （name+description），模型经 load_skill 工具按需加载 content 全文。
+
+    user_id 无 FK（项目统一模式）：0 = 系统托管池（api_token 免登录通道）；
+    非 0 归属创建者，own 隔离由 API 层保证。content ≤ 32_000 字符（API 校验）。"""
+
+    __tablename__ = "skills"
+    __table_args__ = (UniqueConstraint("name", "user_id", name="uq_skill_name_user"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(default=0)  # 0 = 系统托管（api_token 共享池）
+    name: Mapped[str] = mapped_column(String(64))
+    description: Mapped[str] = mapped_column(String(200), default="")
+    content: Mapped[str] = mapped_column(Text, default="")
+    enabled: Mapped[bool] = mapped_column(default=True)
+    create_time: Mapped[datetime] = mapped_column(DateTime, default=func.now())
+    update_time: Mapped[datetime] = mapped_column(DateTime, default=func.now(), onupdate=func.now())
+
+
 class AiuiSessionMap(Base):
     """M10c PraisonAIUI 前端会话桥接：客户端 UUID → ragbase conversation.id 映射（只增表）。
 
@@ -144,3 +167,33 @@ class AiuiFeedback(Base):
     message_id: Mapped[str] = mapped_column(String(64), primary_key=True)
     value: Mapped[int] = mapped_column(SmallInteger)
     create_time: Mapped[datetime] = mapped_column(DateTime, default=func.now())
+
+
+class Run(Base):
+    """Run 台账（run-ledger 设计 2026-12-16）：每次 agent 执行的元数据登记。
+
+    id = wire run_id（uuid4().hex，三通道共享）；status 词表 = 前端 RunStatus
+    五值（running/waiting/completed/failed/cancelled——审批暂停=waiting）。
+    user_id 无 FK（项目统一模式）：0 = 系统托管/api_token 免登录通道。
+    events_json：终态时落库的非 token wire 事件（截 64KB），供 RunDetail 时间线。
+    """
+
+    __tablename__ = "run"
+    __table_args__ = (Index("ix_run_user_time", "user_id", "create_time"),)
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(index=True)
+    session_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    user_id: Mapped[int] = mapped_column(default=0)
+    agent_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    mode: Mapped[str] = mapped_column(String(20))
+    status: Mapped[str] = mapped_column(String(20), default="running")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tokens_in: Mapped[int] = mapped_column(default=0)
+    tokens_out: Mapped[int] = mapped_column(default=0)
+    llm_calls: Mapped[int] = mapped_column(default=0)
+    tool_calls: Mapped[int] = mapped_column(default=0)
+    model: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    events_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    create_time: Mapped[datetime] = mapped_column(DateTime, default=func.now())
+    end_time: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
