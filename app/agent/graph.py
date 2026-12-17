@@ -92,7 +92,8 @@ def make_llm() -> ChatOpenAI:
 
 
 def build_graph(llm, tools: list | None = None, max_rounds: int | None = None,
-                checkpointer=None, approval_snapshot=None):
+                checkpointer=None, approval_snapshot=None,
+                approval_tools: set | None = None):
     """tools 为空 → 单节点直答图；非空 → agent/tools 工具循环。
 
     max_rounds（v1 agent_max_rounds 语义）：工具轮数耗尽 → finish 节点用未绑定
@@ -103,9 +104,14 @@ def build_graph(llm, tools: list | None = None, max_rounds: int | None = None,
     异常转 ToolMessage + config 透传），不手搓（终审 M-3）。
     M10b-3：route 命中 approval_tools → approve 节点 interrupt 暂停待审（真审批，
     替换"拒绝即跳过"占位）；approval_snapshot 为发起请求的闭包（interrupt payload
-    携带 refs 快照，供 M10b-4 resume 合并落库）。"""
+    携带 refs 快照，供 M10b-4 resume 合并落库）。
+    approval_tools（tool-permission-mode Task 3）：None = 现状（读 settings）；
+    传入集合则覆盖名单——set() = 永不进 approve（allow 档），{名} = 无视 settings 强制审批。"""
     llm_with_tools = llm.bind_tools(tools) if tools else llm
-    approval_tools = set(get_settings().approval_tools or [])  # 每次建图读取 → 配置即时生效
+    approval_tools = (
+        set(get_settings().approval_tools or []) if approval_tools is None
+        else set(approval_tools)
+    )
     tool_map = {t.name: t for t in tools or []}
 
     def agent(state: MessagesState, config=None) -> dict:
