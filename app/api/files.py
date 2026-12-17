@@ -2,6 +2,7 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
+from app.api import ingest_tasks
 from app.api.deps import get_embedder, get_store_factory
 from app.api.schemas import FileOut, ReingestIn
 from app.core.config import get_settings
@@ -25,7 +26,7 @@ def _detail(exc: Exception) -> str:
 
 
 @files_router.post("", response_model=FileOut)
-def upload_file(
+async def upload_file(
     name: str,
     file: UploadFile,
     user: Principal = Depends(get_current_user),
@@ -33,24 +34,23 @@ def upload_file(
     embedder=Depends(get_embedder),
     store_factory=Depends(get_store_factory),
 ) -> FileOut:
-    data = file.file.read()
+    data = await file.read()  # ragbase P1：异步路由，读文件不阻塞事件循环
     if len(data) > get_settings().max_file_mb * 1024 * 1024:
         raise HTTPException(status_code=413, detail="文件超过大小限制")
 
     kb = scope.resolve_kb(session, name, user)  # M9b：归属裁决（跨用户 404）
     try:
         f = ing.create_file_record(session, kb, file.filename, data)
-        f = ing.ingest_file(session, kb, f, embedder=embedder, store=store_factory(kb.id))
     except UnsupportedFormatError as exc:
         raise HTTPException(status_code=415, detail=str(exc)) from exc
-    except DimensionMismatch as exc:
-        # 换嵌入模型后旧索引维度不一致 → 409 引导整库重建（单文件无法单独换维度）
-        raise HTTPException(status_code=409, detail=f"{exc}；请对该知识库执行重建索引") from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except (EmbeddingError, ing.IngestError) as exc:
-        raise HTTPException(status_code=502, detail=_detail(exc)) from exc
 
+    # P1 异步摄取：登记 pending 行后立即返回；嵌入/入库在后台线程池串行执行，
+    # 维度不匹配等失败落 failed 行（页面引导重建索引），不在上传时 409。
+    # store_factory 传入任务、在 worker 线程内构造（终审 I1：FaissVectorStore
+    # 构造同步读 FAISS 索引，上传请求不得触碰向量索引/阻塞事件循环）
+    ingest_tasks.spawn(f.id, kb.id, embedder, store_factory)
     return FileOut.model_validate(f)
 
 
@@ -70,9 +70,13 @@ def delete_file(
     file_id: int,
     user: Principal = Depends(get_current_user),
     session: Session = Depends(get_session),
+    store_factory=Depends(get_store_factory),  # P2 终审 C1：按后端构造 store（pgvector 下清 kb_vectors）
 ) -> dict:
     kb = scope.resolve_kb(session, name, user)
-    if not ing.delete_file(session, kb, file_id):
+    # P1：摄取进行中拒绝删除（FAISS/DB 竞争防护），完成后再试
+    if ingest_tasks.has_active(file_id):
+        raise HTTPException(status_code=409, detail="正在索引，请稍后再试")
+    if not ing.delete_file(session, kb, file_id, store_factory=store_factory):
         raise HTTPException(status_code=404, detail=f"文件不存在{file_id}")
     return {"ok": True}
 
@@ -88,6 +92,8 @@ def reingest_file(
     store_factory=Depends(get_store_factory),
 ) -> FileOut:
     kb = scope.resolve_kb(session, name, user)
+    if ingest_tasks.has_active(file_id):  # P1：并发摄取防护
+        raise HTTPException(status_code=409, detail="正在索引，请稍后再试")
     try:
         f = ing.reingest_file(session, kb, file_id, embedder=embedder,
                               store=store_factory(kb.id),

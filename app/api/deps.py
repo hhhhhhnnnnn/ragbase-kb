@@ -17,9 +17,20 @@ def get_embedder() -> OpenAIEmbeddingClient:
 
 
 def get_store_factory():
-    def make(kb_id: int) -> FaissVectorStore:
-        return FaissVectorStore(get_settings().vectorstores_dir / str(kb_id))  # 目录按 kb.id
-    return make
+    """P2 计划 Task 1/2：按 settings.vector_backend 分发向量存储工厂。"""
+    backend = get_settings().vector_backend
+    if backend == "faiss":
+        def make(kb_id: int) -> FaissVectorStore:
+            return FaissVectorStore(get_settings().vectorstores_dir / str(kb_id))  # 目录按 kb.id
+        return make
+    if backend == "pgvector":
+        from app.db.base import get_engine  # 延迟导入：避免 config 循环
+        from app.rag.vectorstore_pg import PgVectorStore
+
+        def make_pg(kb_id: int) -> PgVectorStore:
+            return PgVectorStore(kb_id, get_engine())
+        return make_pg
+    raise HTTPException(status_code=500, detail=f"未知向量后端: {backend}")
 
 
 def get_llm():

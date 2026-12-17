@@ -95,19 +95,19 @@ def _assistant_rows(session, cid):
 
 
 def test_resume_merges_full_turn_into_one_row(sse_client, session, settings, monkeypatch):
+    """P2：agent_with_kb 退役——resume 机制验证改用通用 agent + web_search 审批流。"""
     monkeypatch.setattr(get_settings(), "approval_tools", ["web_search"])
-    kb = _seed_kb_with_file(session, settings)
-    u, conv = _user_and_conv(session, "hal", kb=kb)
+    u, conv = _user_and_conv(session, "hal")
     llm = FakeChat(tokens=["最终", "回答"], tool_script=[
-        {"name": "search_knowledge_base", "arguments": {"query": "知识库正文内容。"}},
         {"name": "web_search", "arguments": {"query": "x"}}])
     sse_client.app.dependency_overrides[get_llm] = lambda: llm
     headers = _login(sse_client, "hal", "pw-hal")
 
     ev1 = _collect(sse_client, headers, {
-        "conversation_id": conv.id, "query": "资料里怎么说？", "mode": "agent_with_kb"})
+        "conversation_id": conv.id, "query": "资料里怎么说？", "mode": "agent"})
     names1 = [n for n, _ in ev1]
-    assert names1 == ["tool_call", "tool_result", "approval_required", "done"]
+    # P2：web_search 在 approval_tools → 第一轮直接审批暂停（无 tool_call 帧）
+    assert names1 == ["approval_required", "done"]
     assert ev1[-1][1]["pending_approval"] is True
     assert _assistant_rows(session, conv.id) == []  # 待审轮不落 assistant 行
 
@@ -119,22 +119,21 @@ def test_resume_merges_full_turn_into_one_row(sse_client, session, settings, mon
     assert len(rows) == 1  # 跨请求单行合并
     row = rows[0]
     assert row.content == "最终回答"                      # 两段 delta 之和（状态重建等价）
-    assert [c["name"] for c in row.tool_calls_json] == ["search_knowledge_base", "web_search"]
-    assert row.refs_json and row.refs_json[0]["filename"] == "guide.md"  # 发起侧 payload 快照
+    assert [c["name"] for c in row.tool_calls_json] == ["web_search"]
+    assert row.refs_json == []  # P2：agent 模式无 kb 检索工具 → refs 恒空
     assert ev2[-1][1]["message_id"] == row.id
 
 
 def test_reject_path_model_sees_refusal(sse_client, session, settings, monkeypatch):
+    """P2：拒绝路径（通用 agent + web_search 审批）——模型看见拒绝后直答。"""
     monkeypatch.setattr(get_settings(), "approval_tools", ["web_search"])
-    kb = _seed_kb_with_file(session, settings)
-    u, conv = _user_and_conv(session, "hal2", kb=kb)
+    u, conv = _user_and_conv(session, "hal2")
     llm = FakeChat(tokens=["好的，不用联网"], tool_script=[
-        {"name": "search_knowledge_base", "arguments": {"query": "资料"}},
         {"name": "web_search", "arguments": {"query": "x"}}])
     sse_client.app.dependency_overrides[get_llm] = lambda: llm
     headers = _login(sse_client, "hal2", "pw-hal2")
     _collect(sse_client, headers, {
-        "conversation_id": conv.id, "query": "查一下", "mode": "agent_with_kb"})
+        "conversation_id": conv.id, "query": "查一下", "mode": "agent"})
 
     ev2 = _collect_resume(sse_client, headers, conv.id, "reject")
     names2 = [n for n, _ in ev2]

@@ -88,8 +88,8 @@ def test_knowledge_crud(s6):
     assert all(k["name"] != "新库" for k in lst)
 
 
-def test_rag_without_binding_run_error(s6, monkeypatch):
-    """未绑库选知识库问答 → run_error 引导绑库；绝不静默空检索或进 chat。"""
+def test_rag_without_binding_searches_all_kbs(s6, monkeypatch):
+    """P2 融合检索：未绑库 → 全库检索不再拒绝（设计 §5.4）；body.mode 归一 rag。"""
     from types import SimpleNamespace
 
     import app.aiui.gateway as g
@@ -98,7 +98,7 @@ def test_rag_without_binding_run_error(s6, monkeypatch):
     calls = []
 
     def spy(**kw):
-        calls.append(kw)
+        calls.append(kw["body"])
         return SimpleNamespace(body_iterator=_agen([]))
 
     monkeypatch.setattr(g, "_chat_response", spy)
@@ -106,8 +106,8 @@ def test_rag_without_binding_run_error(s6, monkeypatch):
     frames = asyncio.run(_drain(g.run_stream(
         RunIn(message="查部署", session_id="rag-nb-1", agent="知识库问答"), s6["session"])))
     last = json.loads(frames[-1]["data"])
-    assert last["type"] == "run_error" and "未绑定知识库" in last["error"]
-    assert calls == []  # 不进 chat
+    assert last["type"] == "run_completed", "未绑库不再拒绝（全库融合检索）"
+    assert calls and calls[0].mode == "rag"
 
 
 def test_rag_with_binding_reaches_chat(s6, monkeypatch):
@@ -231,3 +231,29 @@ def test_patch_without_title_keeps(s6):
     s6["client"].patch(f"/sessions/{conv.id}", json={"kb": None})
     titles = [x["title"] for x in s6["client"].get("/api/sessions").json()["sessions"]]
     assert titles == ["保留名"]
+
+
+# ── P1（async-ingest plan Task 3）：/api/sessions 行补绑定字段 ──
+
+
+def test_sessions_rows_carry_kb_fields(s6):
+    c = s6["client"]
+    kb = _kb(s6["session"], "字段库")
+    bound = _conv(s6["session"], "已绑")
+    bound.kb_id = kb.id
+    _conv(s6["session"], "未绑")
+    s6["session"].commit()
+    rows = {r["title"]: r for r in c.get("/api/sessions").json()["sessions"]}
+    assert rows["已绑"]["kb_id"] == kb.id and rows["已绑"]["kb_name"] == "字段库"
+    assert rows["未绑"]["kb_id"] is None and rows["未绑"]["kb_name"] is None
+
+
+def test_sessions_kb_fields_after_unbind(s6):
+    c = s6["client"]
+    kb = _kb(s6["session"], "解绑库")
+    conv = _conv(s6["session"], "将解绑")
+    conv.kb_id = kb.id
+    s6["session"].commit()
+    assert c.patch(f"/sessions/{conv.id}", json={"kb": None}).status_code == 200
+    rows = {r["title"]: r for r in c.get("/api/sessions").json()["sessions"]}
+    assert rows["将解绑"]["kb_id"] is None and rows["将解绑"]["kb_name"] is None

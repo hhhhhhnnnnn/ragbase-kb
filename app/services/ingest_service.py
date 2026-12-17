@@ -11,7 +11,7 @@ from app.core.config import get_settings
 from app.db.models import KB, KBChunk, KBFile
 from app.rag.loaders import SUPPORTED_EXTS, UnsupportedFormatError, load_file
 from app.rag.splitter import split_text
-from app.rag.vectorstore import FaissVectorStore
+from app.rag.vectorstore import DimensionMismatch
 from app.services import kb_service as kbs
 from app.services.errors import IngestError, KbNotFoundError
 
@@ -45,7 +45,7 @@ def ingest_file(
     chunk_overlap: int | None = None,
 ) -> KBFile:
     s = get_settings()
-    file.status = "running"
+    file.status = "processing"  # P1：与前端 FILE_STATUS 词表对齐（原 "running"）
     session.commit()  # 状态流转即时提交
     ids: list[int] = []  # flush 后捕获的向量 id 副本（rollback 后 ORM 对象不可靠）
     try:
@@ -99,14 +99,18 @@ def _drop_old_chunks(session: Session, file: KBFile, store) -> None:
     store.remove_ids(ids)  # 摘向量（必须在删行前收集 id）
     session.execute(delete(KBChunk).where(KBChunk.file_id == file.id))
     session.commit()
+    store.save()  # P1 终审 I2：磁盘索引同步持久化移除——否则后续嵌入失败时，
+    #                旧向量成幽灵 id（内存已删未落盘），重启后复活占用 top_k
 
 
-def delete_file(session: Session, kb: KB, file_id: int) -> bool:
+def delete_file(session: Session, kb: KB, file_id: int, *, store_factory) -> bool:
+    """删除文件 + 摘向量。P2 终审 C1：store 必须经工厂构造——pgvector 后端下
+    硬编码 FaissVectorStore 会让 kb_vectors 留下幽灵向量，挤占逐库 top_k 候选。"""
     f = session.scalar(select(KBFile).where(KBFile.id == file_id, KBFile.kb_id == kb.id))
     if f is None:
         return False
 
-    store = FaissVectorStore(get_settings().vectorstores_dir / str(kb.id))
+    store = store_factory(kb.id)
     ids = list(session.scalars(select(KBChunk.id).where(KBChunk.file_id == f.id)))
     store.remove_ids(ids)
 
@@ -138,18 +142,31 @@ def reingest_file(
 
 
 def rebuild_kb(session: Session, kb: KB, *, embedder, store_factory) -> int:
+    s = get_settings()
+    if s.vector_backend == "pgvector":
+        # P2 终审 C2：pgvector 列维度固定（vector(N) typmod）——reset 后才发现不匹配 =
+        # 旧向量已清空 + 新向量零写入 + embed_model 被错误回写。reset 前探测最便宜。
+        probe = embedder.embed_texts(["维度探测"])
+        if len(probe[0]) != s.embedding_dim:
+            raise DimensionMismatch(
+                f"pgvector 列维度固定为 {s.embedding_dim}，新模型维度 {len(probe[0])} 不一致；"
+                "请先 ALTER kb_vectors.embedding 列维度（并同步 embedding_dim 配置）再重建")
     store = store_factory(kb.id)
     # 换嵌入模型 rebuild = 唯一合法途径（设计 §10-3）：旧维度索引必须丢弃，
     # 维度由新模型向量决定（否则写入维度不一致全量 failed）
     store.reset()
+    files = list_files(session, kb)
     ok = 0
-    for f in list_files(session, kb):
+    for f in files:
         try:
             reingest_file(session, kb, f.id, embedder=embedder, store=store)
             ok += 1
         except Exception:
             continue  # 单文件失败不阻断全库：状态已落 failed，可单独重试
-    kb.embed_model = embedder.model  # 设计 §10-3：重建 = 换模型的唯一合法途径
+    if ok > 0 or not files:
+        # P2 终审 C2：全文件失败（如嵌入服务中断）时不得改标 embed_model——
+        # 此时库内向量已被清空，标记新模型会掩盖"重建未完成"的事实
+        kb.embed_model = embedder.model  # 设计 §10-3：重建 = 换模型的唯一合法途径
     session.commit()
     return ok
 

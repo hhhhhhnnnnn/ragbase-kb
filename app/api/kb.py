@@ -4,6 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
+from app.api import ingest_tasks
 from app.api.deps import get_embedder, get_store_factory
 from app.api.files import _detail
 from app.api.schemas import KbCreate, KbOut, KbSearchIn, KbUpdate
@@ -85,6 +86,9 @@ def delete_kb(
     session: Session = Depends(get_session),
 ) -> dict:
     kb = scope.resolve_kb(session, name, user)
+    # P1：库内任一文件摄取进行中 → 拒绝删库
+    if ingest_tasks.has_active_for_kb(kb.id):
+        raise HTTPException(status_code=409, detail="正在索引，请稍后再试")
     kbs.delete_kb_obj(session, kb)
     return {"ok": True}
 
@@ -98,6 +102,8 @@ def rebuild_kb(
     store_factory=Depends(get_store_factory),
 ) -> dict:
     kb = scope.resolve_kb(session, name, user)
+    if ingest_tasks.has_active_for_kb(kb.id):  # P1：rebuild 与后台摄取互斥
+        raise HTTPException(status_code=409, detail="正在索引，请稍后再试")
     try:
         n = ing.rebuild_kb(session, kb, embedder=embedder, store_factory=store_factory)
     except (EmbeddingError, ing.IngestError) as exc:

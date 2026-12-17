@@ -1,10 +1,9 @@
-"""ragbase v2.0 FastAPI 壳：health + 鉴权/用户/KB/文件/MCP/会话/对话路由 + lifespan + web 挂载。"""
+"""ragbase v2.0 FastAPI 壳：health + 鉴权/用户/KB/文件/MCP/会话/对话路由 + lifespan + aiui 静态伺服。"""
 from __future__ import annotations
 
 import asyncio
 import sys
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 if sys.platform == "win32":
     # psycopg AsyncConnection 在 Windows 默认 ProactorEventLoop 上不可用（官方限制，
@@ -26,6 +25,7 @@ from app.api.conversations import conversations_router
 from app.api.files import files_router
 from app.api.kb import kb_router
 from app.api.mcp import mcp_router
+from app.api.skills import skills_router
 from app.api.users import users_router
 from app.db.base import get_engine, init_db
 from app.security import get_current_user
@@ -35,6 +35,11 @@ from app.core.config import get_settings
 @asynccontextmanager
 async def lifespan(app_: FastAPI):
     init_db()
+    if get_settings().vector_backend == "pgvector":
+        # P2 终审 I2：pgvector 后端启动守卫——扩展/表/列维度缺失即快速失败并指路
+        from app.rag.vectorstore_pg import ensure_ready
+
+        ensure_ready(get_engine(), get_settings().embedding_dim)
     from app.services.storage_service import migrate_storage_dirs
 
     with Session(get_engine()) as _s:
@@ -92,21 +97,20 @@ def create_app() -> FastAPI:
     app_.include_router(kb_router, dependencies=_guard)
     app_.include_router(files_router, dependencies=_guard)
     app_.include_router(mcp_router, dependencies=_guard)
+    app_.include_router(skills_router, dependencies=_guard)
     app_.include_router(conversations_router, dependencies=_guard)
     app_.include_router(chat_router, dependencies=_guard)
-    # M10c(aiui)：契约路由（具体路径）最先注册；终审 I2 裁定 web_mount=true =
-    # 整卷回滚旧前端——mount 注册在 aiui SPA 兜底之前（aiui 兜底是 catch-all，
-    # 若在其前注册会把 mount 全部吃掉）；False（默认）时顺序与替代定位一致。
+    from app.api.runs import runs_router
+
+    app_.include_router(runs_router, dependencies=_guard)  # run-ledger：/api/runs*
+    # M10c(aiui)：契约路由（具体路径）最先注册；P3 起 legacy web/ 前端已删除，
+    # 未匹配 GET 全部由 aiui SPA 兜底（"/" 出注入 HTML，深链回退）。
     from app.aiui import aiui_router
     from app.aiui.static_ui import register_aiui_static
     from app.aiui.ws import ws_router
 
     app_.include_router(aiui_router)
     app_.include_router(ws_router)  # M10c-P1：WS 通道（/api/chat/ws）
-    if get_settings().web_mount and (Path(__file__).resolve().parent.parent / "web" / "dist").exists():
-        from starlette.staticfiles import StaticFiles
-
-        app_.mount("/", StaticFiles(directory=str(Path(__file__).resolve().parent.parent / "web" / "dist"), html=True), name="web")
     register_aiui_static(app_)
     return app_
 

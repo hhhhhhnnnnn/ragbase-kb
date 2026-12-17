@@ -40,6 +40,23 @@ _TOKEN_KEY = "aiui_gateway_token"
 # 终审 I3：hash 资产带内容 hash → 明确时长 + immutable
 _IMMUTABLE = "public, max-age=31536000, immutable"
 
+# P1 终审 I6：无 hash 入口必须显式禁启发式缓存（no-cache = 可缓存但每次 revalidate；
+# 无头时浏览器可按 Last-Modified 启发式缓存旧入口，部署后短窗口拿旧 bundle）
+_ENTRY_REVALIDATE = "no-cache"
+
+# vite 内容 hash 文件名（如 chunk-BG1_WlBC.js / index-C3u3vZAP.css）；
+# 入口 index.js / index.css 无 hash → 必须 revalidate（P1 E2E 发现）
+_HASHED_ASSET = re.compile(r"-[A-Za-z0-9_-]{8,}\.(?:js|css)$")
+
+
+def _is_hashed_asset(filename: str) -> bool:
+    return bool(_HASHED_ASSET.search(filename))
+
+
+def _entry_cache_control(filename: str) -> str:
+    """hash chunk → immutable；无 hash 入口 → no-cache（显式 revalidate）。"""
+    return _IMMUTABLE if _is_hashed_asset(filename) else _ENTRY_REVALIDATE
+
 
 def _js_escape(serialized: str) -> str:
     """对已 JSON 序列化的字符串把 < > & 转成 \\uXXXX——防止注入值（如被污染的
@@ -79,12 +96,15 @@ def render_index(static_dir: Path) -> str:
 
 
 class _ImmutableStaticFiles(StaticFiles):
-    """dist chunk 文件名带内容 hash → 永久缓存（终审 I3：带明确 max-age）。"""
+    """带内容 hash 的 chunk 文件名 → 永久缓存（终审 I3：带明确 max-age）。
+
+    P1 E2E 修正：入口 index.js/index.css 无 hash 文件名 → 不得 immutable，
+    否则部署后浏览器永久缓存旧入口、拉旧 bundle（用户必须硬刷新才能见新版）。"""
 
     async def get_response(self, path: str, scope):
         response = await super().get_response(path, scope)
         if response.status_code == 200:
-            response.headers["Cache-Control"] = _IMMUTABLE
+            response.headers["Cache-Control"] = _entry_cache_control(Path(path).name)
         return response
 
 
@@ -130,8 +150,8 @@ def register_aiui_static(app, static_dir: Path | None = None) -> None:
                 candidate = (static_dir / full_path).resolve()
                 candidate.relative_to(static_dir)
                 if candidate.is_file():
-                    immutable = full_path.replace("\\", "/").startswith("assets/")
-                    headers = {"Cache-Control": _IMMUTABLE} if immutable else None
+                    name = full_path.replace("\\", "/").rsplit("/", 1)[-1]
+                    headers = {"Cache-Control": _entry_cache_control(name)} if full_path.replace("\\", "/").startswith("assets/") else None
                     return FileResponse(candidate, headers=headers)
             except (OSError, ValueError):
                 pass

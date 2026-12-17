@@ -87,12 +87,51 @@ def test_delete_file_removes_rows_vectors_and_disk(session, settings):
     ing.ingest_file(session, kb, f, embedder=FakeEmbedder(), store=make_store(settings)(kb.id))
     stored_path = Path(f.path)
     assert stored_path.exists()
-    assert ing.delete_file(session, kb, f.id) is True
+    assert ing.delete_file(session, kb, f.id, store_factory=make_store(settings)) is True
     assert session.execute(select(KBChunk)).scalar_one_or_none() is None
     # 持久化层面验证：重新实例化 store，被删文件的向量不再出现
     assert make_store(settings)(kb.id).search([1.0, 1.0], top_k=5) == []
     assert not stored_path.exists()
-    assert ing.delete_file(session, kb, f.id) is False
+    assert ing.delete_file(session, kb, f.id, store_factory=make_store(settings)) is False
+
+
+def test_delete_file_uses_store_factory(session, settings):
+    """P2 终审 C1：删除必须经工厂构造 store——pgvector 后端下硬编码 FaissVectorStore
+    会把 kb_vectors 留成幽灵向量（kb_chunk 已删但向量残留，挤占逐库 top_k）。"""
+    kb, f = _kb_and_file(session, settings)
+    ing.ingest_file(session, kb, f, embedder=FakeEmbedder(), store=make_store(settings)(kb.id))
+
+    calls: list[list[int]] = []
+
+    class SpyStore:
+        def remove_ids(self, ids):
+            calls.append(list(ids))
+
+        def save(self):
+            pass
+
+    ing.delete_file(session, kb, f.id, store_factory=lambda kb_id: SpyStore())
+    assert calls and calls[0], "remove_ids 必须发生在工厂构造的 store 上（而非硬编码 FAISS）"
+
+
+def test_rebuild_pgvector_dim_guard_blocks_reset(session, settings, monkeypatch):
+    """P2 终审 C2：pgvector 列维度固定——维度探测不匹配必须在 reset 前失败。
+    否则旧向量已清空 + 新向量零写入 + embed_model 被错误回写。"""
+    from app.core.config import get_settings
+    from app.rag.vectorstore import DimensionMismatch
+
+    monkeypatch.setattr(get_settings(), "vector_backend", "pgvector", raising=False)
+    kb, f = _kb_and_file(session, settings)
+    ing.ingest_file(session, kb, f, embedder=FakeEmbedder(), store=make_store(settings)(kb.id))
+    n_before = len(make_store(settings)(kb.id).search([1.0, 1.0], top_k=50))
+    assert n_before > 0
+
+    with pytest.raises(DimensionMismatch, match="维度"):
+        ing.rebuild_kb(session, kb, embedder=FakeEmbedder(),
+                       store_factory=make_store(settings))
+    assert len(make_store(settings)(kb.id).search([1.0, 1.0], top_k=50)) == n_before, \
+        "维度不匹配时 store.reset() 不得已执行（旧向量必须原样保留）"
+    assert kb.embed_model == "old-model", "失败重建不得改标 embed_model"
 
 
 def test_rebuild_updates_embed_model(session, settings):

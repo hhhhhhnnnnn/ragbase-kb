@@ -1,3 +1,5 @@
+from tests.test_files_api import _wait_terminal, bg_engine  # noqa: F401  bg_engine 为 pytest 夹具
+
 CREATE_BODY = {"name": "samples", "description": "d",
                "embed_model": "bge-large-zh-v1.5"}
 
@@ -46,13 +48,14 @@ def test_create_kb_without_embed_model_uses_default(client):
 
 
 # ── KbOut.file_count（frontend-kb-users-pages Task 3）──
-def test_kb_file_count_in_list_and_get(client):
+def test_kb_file_count_in_list_and_get(client, bg_engine):
     client.post("/api/v1/kb", json=CREATE_BODY)
     assert client.get("/api/v1/kb").json()[0]["file_count"] == 0
     fid = client.post("/api/v1/kb/samples/files",
                       files={"file": ("a.md", "内容".encode(), "text/markdown")}).json()["id"]
     assert client.get("/api/v1/kb/samples").json()["file_count"] == 1
     assert client.get("/api/v1/kb").json()[0]["file_count"] == 1
+    _wait_terminal(client, "samples", fid)  # P1：删除前等后台摄取终态，避免竞态
     client.delete(f"/api/v1/kb/samples/files/{fid}")
     assert client.get("/api/v1/kb").json()[0]["file_count"] == 0
 
@@ -64,11 +67,12 @@ def test_create_kb_reserved_and_overlong_name_422(client):
     assert client.post("/api/v1/kb", json={**CREATE_BODY, "name": "a" * 51}).status_code == 422
 
 
-def test_delete_kb_removes_uploads_dir(client, settings):
+def test_delete_kb_removes_uploads_dir(client, settings, bg_engine):
     kb_id = client.post("/api/v1/kb", json=CREATE_BODY).json()["id"]
-    client.post("/api/v1/kb/samples/files",
-                files={"file": ("a.md", "内容".encode(), "text/markdown")})
+    fid = client.post("/api/v1/kb/samples/files",
+                      files={"file": ("a.md", "内容".encode(), "text/markdown")}).json()["id"]
     assert (settings.uploads_dir / str(kb_id)).exists()
+    _wait_terminal(client, "samples", fid)  # P1：删库前等后台摄取终态，避免竞态
     client.delete("/api/v1/kb/samples")
     assert not (settings.uploads_dir / str(kb_id)).exists()
 
@@ -85,10 +89,11 @@ def _first_chunk_content(session):
     return session.execute(select(KBChunk)).scalars().first().content
 
 
-def test_search_returns_hits_with_filename(client, session):
+def test_search_returns_hits_with_filename(client, session, bg_engine):
     client.post("/api/v1/kb", json=CREATE_BODY)
-    client.post("/api/v1/kb/samples/files",
-                files={"file": ("a.md", "部署手册正文内容，用于检索验证。".encode(), "text/markdown")})
+    fid = client.post("/api/v1/kb/samples/files",
+                      files={"file": ("a.md", "部署手册正文内容，用于检索验证。".encode(), "text/markdown")}).json()["id"]
+    _wait_terminal(client, "samples", fid)  # P1：检索前等后台摄取终态
     # FakeEmbedder 是长度向量：query 取 chunk 实际内容保证等长命中（同 test_retrieval_service 模式）
     r = _search(client, "samples", {"query": _first_chunk_content(session)})
     assert r.status_code == 200
@@ -124,7 +129,7 @@ def test_search_dimension_mismatch_409(client, settings):
     assert "重建" in r.json()["detail"]
 
 
-def test_reingest_dimension_mismatch_409(client, settings):
+def test_reingest_dimension_mismatch_409(client, settings, bg_engine):
     """单文件 reingest 撞旧维度索引 → 409 引导整库重建（不得静默 422/500）。"""
     from app.core.config import get_settings
     from app.rag.vectorstore import FaissVectorStore
@@ -133,6 +138,7 @@ def test_reingest_dimension_mismatch_409(client, settings):
     r = client.post("/api/v1/kb/samples/files",
                     files={"file": ("a.md", "内容".encode(), "text/markdown")})
     fid = r.json()["id"]
+    _wait_terminal(client, "samples", fid)  # P1：后台摄取（2 维）先落定，再伪造旧索引
     store = FaissVectorStore(settings.vectorstores_dir / str(kb_id))
     store.reset()
     store.add([(999, [0.1, 0.2, 0.3])])  # 换成 3 维旧索引（模拟换模未重建）

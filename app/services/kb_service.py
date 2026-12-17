@@ -5,6 +5,7 @@ import re
 import shutil
 from typing import Optional
 
+from loguru import logger
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -76,7 +77,7 @@ def update_kb_obj(session: Session, kb: KB, *, description: str) -> KB:
 
 
 def delete_kb_obj(session: Session, kb: KB) -> None:
-    """按对象删除：行级联清理 + 新旧两种布局的磁盘目录一并清除。"""
+    """按对象删除：行级联清理 + 向量层 reset + 新旧两种布局的磁盘目录一并清除。"""
     session.execute(delete(KBChunk).where(KBChunk.kb_id == kb.id))
     session.execute(delete(KBFile).where(KBFile.kb_id == kb.id))
     session.execute(update(Conversation).where(Conversation.kb_id == kb.id).values(kb_id=None))
@@ -85,6 +86,13 @@ def delete_kb_obj(session: Session, kb: KB) -> None:
     import shutil
 
     from app.core.config import get_settings as _gs
+    from app.api.deps import get_store_factory  # 延迟导入避免循环（P2 Task 2：pgvector 行清理）
+    # P2：向量层统一 reset——faiss 后端删索引文件（目录删除兜底）；
+    # pgvector 后端删 kb_vectors 行（目录删除对其无效，此调用是唯一清理路径）
+    try:
+        get_store_factory()(kb.id).reset()
+    except Exception:
+        logger.warning("向量层 reset 失败 kb_id={}（磁盘/表清理已尽力）", kb.id)
     # 新旧两种向量目录布局 + 上传目录一并清除（前端确认文案"文档与索引一并删除"由此成立）
     for d in (_gs().vectorstores_dir / str(kb.id), _gs().vectorstores_dir / kb.name,
               _gs().uploads_dir / str(kb.id)):

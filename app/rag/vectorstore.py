@@ -1,18 +1,53 @@
-"""FAISS 向量库封装：IndexIDMap2(IndexFlatL2)，向量 id = kb_chunk 主键 id。"""
+"""FAISS 向量库封装：IndexIDMap2(IndexFlatL2)，向量 id = kb_chunk 主键 id。
+
+P2 计划 Task 1：`VectorStore` 协议（FAISS/pgvector 双后端共用契约）——
+FAISS 为默认后端（本地/测试），pgvector 后端见 app/rag/vectorstore_pg.py。
+"""
 from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Protocol, runtime_checkable
 
 import faiss
 import numpy as np
+
+
+@runtime_checkable
+class VectorStore(Protocol):
+    """向量存储统一契约（设计 §5.1）：分数语义 = 平方 L2 距离（越小越好）。"""
+
+    def add(self, items: list[tuple[int, list[float]]]) -> None:
+        """批量写入向量（id = kb_chunk 主键）。"""
+        ...
+
+    def search(
+        self,
+        query: list[float],
+        top_k: int = 5,
+        score_threshold: float | None = None,
+    ) -> list[tuple[int, float]]:
+        """按距离升序返回 (chunk_id, score)。"""
+        ...
+
+    def remove_ids(self, ids: list[int]) -> None:
+        """移除指定 id 的向量（删除文件/重新索引时调用）。"""
+        ...
+
+    def reset(self) -> None:
+        """丢弃该库全部向量（换嵌入模型 rebuild / KB 删除）。"""
+        ...
+
+    def save(self) -> None:
+        """持久化（pgvector 后端 no-op：自动持久化）。"""
+        ...
 
 
 class DimensionMismatch(ValueError):
     """向量/查询维度与既有 FAISS 索引不一致（换嵌入模型后未重建的典型症状）。"""
 
 
-class FaissVectorStore:
+class FaissVectorStore(VectorStore):
     INDEX_FILE = "index.faiss"
 
     def __init__(self, kb_dir: Path):

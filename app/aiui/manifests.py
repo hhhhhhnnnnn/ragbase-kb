@@ -14,7 +14,7 @@ _CHAT_PAGE = {
     "icon": "💬",
     "group": "Agent",
     "order": 1,
-    "description": "ragbase 对话（rag / agent_with_kb / agent 三模式）",
+    "description": "ragbase 对话（rag 全库融合 / agent 两模式；旧 mode agent_with_kb 自动映射 rag）",
     "apiEndpoint": "/run",
     "source": "builtin",
     "layout": "full-bleed",
@@ -43,6 +43,28 @@ _USERS_PAGE = {
     "adminOnly": True,  # ragbase 扩展：服务端按 principal.is_admin 过滤后才下发
 }
 
+_MCP_PAGE = {
+    "id": "mcp",
+    "title": "MCP 连接",
+    "kind": "native",
+    "icon": "🔌",
+    "group": "管理",
+    "order": 7,
+    "description": "MCP 连接管理（admin 托管共享，普通用户只读）",
+    "source": "builtin",
+}
+
+_SKILLS_PAGE = {
+    "id": "skills",
+    "title": "技能",
+    "kind": "native",
+    "icon": "🧩",
+    "group": "智能",
+    "order": 3,
+    "description": "技能指令包：创建、编辑、启停；agent 对话按需加载",
+    "source": "builtin",
+}
+
 MANIFEST = {
     "sdk": 1,
     "version": __version__,
@@ -56,14 +78,20 @@ MANIFEST = {
             {"id": "workbench", "title": "Quiet Workbench", "source": "builtin", "order": 10},
             {"id": "chat", "title": "Chat", "source": "builtin", "order": 20},
             {"id": "chat-canvas", "title": "Chat and Canvas", "source": "builtin", "order": 30},
+            # run-ledger：任务看板（mission-board）挂在 Mission 布局、运行检查器
+            # 与命令栏挂在 Command 布局——不开放这两个布局，台账组件无入口
+            {"id": "mission", "title": "Mission Control", "source": "builtin", "order": 40},
+            {"id": "command", "title": "Command", "source": "builtin", "order": 50},
         ],
         "default": "workbench",
         "userChoice": True,
     },
-    "pages": [_CHAT_PAGE, _KNOWLEDGE_PAGE, _USERS_PAGE],
+    "pages": [_CHAT_PAGE, _SKILLS_PAGE, _KNOWLEDGE_PAGE, _MCP_PAGE, _USERS_PAGE],
     "blocks": [],
     "toolRenderers": [],
-    "plugins": [],
+    # run-ledger：插件记录让 run-inspector 挂台账（hasRunLedger，api.ts:14）；
+    # runsFeed 对 404 也兜底 status 'off'——挂了就必须真提供 /api/runs*。
+    "plugins": [{"name": "builtin.run-ledger", "status": "ok"}],
     "legacy": {"customJs": None, "viewsBase": "/plugins/views/"},
 }
 
@@ -76,8 +104,7 @@ def visible_pages(principal) -> list[dict]:
     return [p for p in MANIFEST["pages"] if not p.get("adminOnly") or is_admin]
 
 AGENTS = [
-    {"name": "知识库问答", "description": "检索知识库后回答，回答附带引用来源", "mode": "rag"},
-    {"name": "知识库+智能体", "description": "知识库检索与工具调用结合", "mode": "agent_with_kb"},
+    {"name": "知识库问答", "description": "检索你名下全部知识库（绑定库则只检索该库）后回答，回答附带引用来源", "mode": "rag"},
     {"name": "通用智能体", "description": "不绑知识库，纯工具智能体", "mode": "agent"},
 ]
 
@@ -88,6 +115,6 @@ STARTERS = [
 ]
 
 WELCOME_MESSAGE = (
-    "你好！我是 ragbase 助手。回答会附带引用来源（来源文件名见消息下方 Sources）；"
-    "可在上方切换 知识库问答 / 知识库+智能体 / 通用智能体 三种模式。"
+    "你好！我是 ragbase 助手。回答会附带引用来源（库名与文件名见消息下方 Sources）；"
+    "可在上方切换 知识库问答 / 通用智能体 两种模式。"
 )

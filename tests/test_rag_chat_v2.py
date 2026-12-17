@@ -105,17 +105,17 @@ def test_rag_mode_chat_without_kb_emits_no_hit(sse_client, session):
     assert "delta" in names  # 未命中仍走通识直答
 
 
-# ── agent_with_kb：kb_search 工具 + refs 仅落库（无 refs/no_hit 事件）──────
+# ── agent_with_kb 退役（P2）：mode 归一 rag —— 开场全库检索 + refs 事件 ──────
 
 
-def test_agent_with_kb_kb_search_tool_flow(sse_client, session, settings):
+def test_agent_with_kb_mode_maps_to_rag_flow(sse_client, session, settings):
+    """P2（设计 §5.5）：mode=agent_with_kb 归一 rag——旧客户端获得融合检索行为。"""
     kb = _seed_kb_with_file(session, settings)
     u = _user(session, "carol")
     conv = Conversation(title="c", user_id=u.id, kb_id=kb.id)
     session.add(conv)
     session.commit()
-    llm = FakeChat(tokens=["根据", "资料回答"], tool_script=[
-        {"name": "search_knowledge_base", "arguments": {"query": "知识库正文内容。"}}])
+    llm = FakeChat(tokens=["根据", "资料回答"])
     sse_client.app.dependency_overrides[get_llm] = lambda: llm
     headers = _login(sse_client, "carol", "pw-carol")
 
@@ -123,18 +123,15 @@ def test_agent_with_kb_kb_search_tool_flow(sse_client, session, settings):
         "conversation_id": conv.id, "query": "资料里怎么说？", "mode": "agent_with_kb"})
 
     names = [name for name, _ in events]
-    # 裁定 1：agent_with_kb 无 refs/no_hit 事件（开场不检索）
-    assert "refs" not in names and "no_hit" not in names
-    assert names == ["tool_call", "tool_result", "delta", "delta", "done"]
-    tc = dict(events)[ "tool_call"]
-    assert tc["name"] == "search_knowledge_base"
-    assert tc["args"] == {"query": "知识库正文内容。"}  # v1 帧字段：args
-    tr = dict(events)["tool_result"]
-    assert tr["name"] == "search_knowledge_base" and "[1]" in tr["result"]  # v1 帧字段：result
+    # 归一 rag：开场检索（refs）→ 直答（delta）→ done；无 tool_call（不再 agent 图）
+    assert names == ["refs", "delta", "delta", "done"]
+    refs = events[0][1]["refs"]
+    assert refs and refs[0]["filename"] == "guide.md"
+    assert refs[0]["kb_name"] == "samples"  # P2：引用带库名
 
     row = session.query(Message).filter_by(conversation_id=conv.id).order_by(Message.id).all()[-1]
-    assert row.tool_calls_json[0]["name"] == "search_knowledge_base"  # 落库形状：list[{name,arguments}]
-    assert row.refs_json and row.refs_json[0]["filename"] == "guide.md"  # 最后一次 kb_search 的 hits
+    assert row.role == "assistant" and row.content == "根据资料回答"
+    assert row.refs_json and row.refs_json[0]["filename"] == "guide.md"
 
 
 def test_agent_mode_has_no_refs_events(sse_client, session):
@@ -157,11 +154,12 @@ def test_agent_mode_has_no_refs_events(sse_client, session):
 
 
 def test_kb_search_tool_without_bound_kb(session, settings):
+    """P2：kb_search 升级多库版——kbs 空列表 → 如实告知不可检索。"""
     from app.agent.tools.kb_search_tool import make_kb_search_tool
 
-    t = make_kb_search_tool(None, session, FakeEmbedder(), make_store(settings), [],
+    t = make_kb_search_tool([], session, FakeEmbedder(), make_store(settings), [],
                             top_k=None, score_threshold=None)
-    assert "未绑定知识库" in t.invoke({"query": "x"})
+    assert "没有可用的知识库" in t.invoke({"query": "x"})
 
 
 # ── 图层：检索节点自定义事件 + system 注入 + max_rounds 强制收尾 ────────────
@@ -172,7 +170,7 @@ def test_rag_graph_dispatches_refs_and_injects_system():
 
     llm = FakeChat(tokens=["ok"])
     hit = RetrievedChunk(chunk_id=1, file_id=2, filename="g.md", content="内容",
-                         meta={"title": "t"}, score=0.1)
+                         meta={"title": "t"}, score=0.1, kb_id=9, kb_name="部署库")
     g = build_rag_graph(llm, lambda q: [hit])
 
     async def run():
@@ -187,7 +185,7 @@ def test_rag_graph_dispatches_refs_and_injects_system():
 
     names = asyncio.run(run())
     assert ("refs", {"refs": [{"chunk_id": 1, "file_id": 2, "filename": "g.md",
-                               "title": "t", "score": 0.1}]}) in names
+                               "title": "t", "score": 0.1, "kb_name": "部署库"}]}) in names
     assert any(n == "stream" for n, _ in names)
     # 检索节点把 RAG system（含编号引用块）置于消息首位
     first = llm.captured[0][0]

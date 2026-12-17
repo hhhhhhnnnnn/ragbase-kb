@@ -88,19 +88,19 @@ def test_manifest_admin_sees_knowledge_and_users():
 
     c = _client_with(Principal(id=0, username="admin", is_admin=True))
     pages = {p["id"] for p in c.get("/api/shell/manifest").json()["pages"]}
-    assert {"chat", "knowledge", "users"} <= pages
+    assert {"chat", "knowledge", "users", "mcp", "skills"} <= pages
 
 
 def test_manifest_non_admin_has_no_users_page():
     """adminOnly 服务端过滤：非 admin 的 manifest 里根本没有该页（前端零改动即隐藏），
-    且 adminOnly 字段本身不下发；/api/pages 同规则。"""
+    且 adminOnly 字段本身不下发；/api/pages 同规则。MCP/技能页非 adminOnly（普通用户可用）。"""
     from app.security import Principal
 
     c = _client_with(Principal(id=1, username="bob", is_admin=False))
     m = c.get("/api/shell/manifest")
     assert m.status_code == 200
     pages = {p["id"]: p for p in m.json()["pages"]}
-    assert "users" not in pages and "knowledge" in pages
+    assert "users" not in pages and {"knowledge", "mcp", "skills"} <= set(pages)
     assert all("adminOnly" not in p for p in pages.values())
     pr = c.get("/api/pages")
     assert pr.status_code == 200
@@ -132,13 +132,13 @@ def test_status_and_health(aiui_client):
     assert aiui_client.get("/api/health").status_code == 200
 
 
-def test_agents_three_modes(aiui_client):
-    """三模式映射（Task 4 并入）：前端选择器只用 name/description，mode 供 /run 用。"""
+def test_agents_two_modes(aiui_client):
+    """P2 模式退役：两模式（知识库问答融合检索 / 通用智能体），mode 供 /run 用。"""
     r = aiui_client.get("/agents")
     assert r.status_code == 200
     agents = r.json()
-    assert isinstance(agents, list) and len(agents) == 3
-    assert [a["mode"] for a in agents] == ["rag", "agent_with_kb", "agent"]
+    assert isinstance(agents, list) and len(agents) == 2
+    assert [a["mode"] for a in agents] == ["rag", "agent"]
     assert all(a.get("name") and a.get("description") for a in agents)
 
 
@@ -147,7 +147,7 @@ def test_agent_definitions_matches(aiui_client):
     assert r.status_code == 200
     data = r.json()
     agents = data["agents"] if isinstance(data, dict) else data
-    assert [a["mode"] for a in agents] == ["rag", "agent_with_kb", "agent"]
+    assert [a["mode"] for a in agents] == ["rag", "agent"]
 
 
 def test_starters(aiui_client):
@@ -203,8 +203,8 @@ def test_chat_serves_injected_shell(app_client):
     assert "aiui_gateway_token" in r.text  # 前端既有存储 key（Task 0 Step 4）
 
 
-def test_root_serves_shell_when_web_mount_off(app_client):
-    """web_mount 默认 False（替代定位）：GET / 是注入 HTML，不是旧 web 前端。"""
+def test_root_serves_shell(app_client):
+    """GET / 恒为 aiui 注入 HTML（P3 起 legacy web/ 前端已删除，无回滚通道）。"""
     r = app_client.get("/")
     assert r.status_code == 200
     assert 'data-aiui-shell="react"' in r.text
@@ -222,10 +222,19 @@ def test_non_api_contract_exempt(app_client):
     assert app_client.get("/starters").status_code == 200
 
 
-def test_assets_immutable(app_client):
-    r = app_client.get("/assets/index.js")
-    assert r.status_code == 200
-    assert r.headers["cache-control"] == "public, max-age=31536000, immutable"
+def test_assets_immutable_only_for_hashed_chunks(app_client, aiui_bundle):
+    """P1 E2E 发现：immutable 只归带内容 hash 的 chunk；入口 index.js/index.css
+    （无 hash 文件名）必须显式 no-cache（终审 I6：无头会被启发式缓存）——
+    否则部署后浏览器永久缓存旧入口，用户拉旧 bundle，不硬刷新永远看不到新版本。"""
+    (aiui_bundle / "assets" / "index.css").write_text("body{}", encoding="utf-8")
+    (aiui_bundle / "assets" / "chunk-BG1_WlBC.js").write_text("console.log(2)", encoding="utf-8")
+    entry = app_client.get("/assets/index.js")
+    css = app_client.get("/assets/index.css")
+    hashed = app_client.get("/assets/chunk-BG1_WlBC.js")
+    assert entry.status_code == 200 and css.status_code == 200 and hashed.status_code == 200
+    assert entry.headers.get("cache-control") == "no-cache", "入口 loader 必须 no-cache（可缓存但每次 revalidate）"
+    assert css.headers.get("cache-control") == "no-cache", "无 hash 的入口 css 必须 no-cache"
+    assert "immutable" in (hashed.headers.get("cache-control") or ""), "内容 hash chunk 保持 immutable"
 
 
 def test_api_missing_json_404(app_client):
@@ -749,23 +758,6 @@ def test_inner_stream_closed_on_consumer_exception(run_client):
     ev = _post_run(run_client)
     assert ev[-1]["type"] == "run_error"
     assert closed["v"]
-
-
-def test_web_mount_true_is_rollback(app_client, monkeypatch):
-    """终审 I2：web_mount=true = 整卷回滚旧前端（mount 在 aiui 兜底之前注册）；
-    具体契约路由仍胜过 mount（JSON 不断）。旧世界语义：/ 出旧 UI、深链 404
-    （StaticFiles html=True 无 SPA 兜底——与 aiui 之前的行为一致）。"""
-    s = get_settings()
-    monkeypatch.setattr(s, "web_mount", True, raising=False)
-    from app.main import create_app
-
-    with TestClient(create_app()) as c:
-        r = c.get("/")
-        assert r.status_code == 200
-        assert 'data-aiui-shell="react"' not in r.text  # 旧前端接管 "/"
-        assert c.get("/chat").status_code == 404  # 旧世界无深链回退
-        m = c.get("/api/shell/manifest", headers={"Authorization": "Bearer test-main-token"})
-        assert m.status_code == 200 and m.json()["sdk"] == 1  # 契约路由仍 JSON（/api/* 鉴权不变）
 
 
 def test_injection_hardening(aiui_bundle, settings, monkeypatch):

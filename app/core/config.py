@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from functools import lru_cache
 import os
 from pathlib import Path
+from typing import Literal
 
 from loguru import logger
 from pydantic_settings import (
@@ -58,11 +59,6 @@ class Settings(BaseSettings):
     环境变量 RAGBASE_API_TOKEN 优先于本文件；轮换后需重启进程生效。
     M10c(aiui)：配置后启动 HTML 把它注入前端 token 存储（PraisonAIUI 免登录通道，
     等价无鉴权，仅限 localhost/内网）；前端 /api/* 契约靠它通过全局守卫。"""
-    web_mount: bool = False
-    """终审 I2 裁定：True = 整卷回滚旧 web/ 前端——mount "/" 注册在 aiui SPA 兜底
-    之前，未匹配 GET 全部由旧前端接管（aiui 契约路由不受影响）；False（默认）=
-    aiui 前端完全替代。两前端同屏并存不可行（旧前端资产是绝对路径 /assets，与
-    aiui 资产前缀冲突）。"""
     attachment_max_mb: int = 10
     """P1 聊天附件单文件体积上限（MB），超出 413。"""
     attachment_max_chars: int = 8000
@@ -84,6 +80,13 @@ class Settings(BaseSettings):
     """单批嵌入的文本条数。"""
     embedding_timeout: float = 60.0
     """Embedding 请求超时（秒）。"""
+    vector_backend: Literal["faiss", "pgvector"] = "faiss"
+    """向量存储后端：`faiss`（默认，本地/测试）或 `pgvector`（产品，需 PG + vector 扩展）。
+    Literal 校验：拼错的值在配置解析时即失败，而不是第一次请求才 500。"""
+    embedding_dim: int = 1024
+    """Embedding 向量维度（pgvector 列定义与写入校验用）。pgvector 列维度固定：
+    换不同维度模型需显式 ALTER kb_vectors.embedding + 全库 rebuild（faiss 后端
+    随 rebuild 自动适应新维度）。"""
     chunk_size: int = 750
     """分块目标长度（字符）。"""
     chunk_overlap: int = 150
