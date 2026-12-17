@@ -24,7 +24,7 @@ test('composer.css: muted disabled Send, the key hint only while focused and emp
   assert.doesNotMatch(css, /:focus:placeholder-shown\) \+ p \{\s*display/)
   assert.match(css, /\[data-composer-hint='off'\] form/)
   for (const rule of css.split('}')) {
-    if (rule.trim()) assert.match(rule, /\[data-variant\]|\[data-composer-model\]|@media/, 'every rule is layout-scoped')
+    if (rule.trim()) assert.match(rule, /\[data-variant\]|\[data-composer-model\]|\[data-composer-toolmode\]|@media/, 'every rule is layout-scoped')
   }
 })
 

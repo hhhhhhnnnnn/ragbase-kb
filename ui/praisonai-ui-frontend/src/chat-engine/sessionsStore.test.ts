@@ -78,6 +78,35 @@ test('refresh lists the server sessions newest first, ends loading, and keeps th
   assert.equal(after.error, null)
 })
 
+test('P1 bindKb: PATCH {kb} then optimistic kbName update (unbind with null)', async () => {
+  listed = [{ id: 's1', title: 'Chat one', updated_at: 1 }]
+  await sessionsStore.refresh()
+  await sessionsStore.bindKb('s1', '部署库')
+  assert.equal(sessionsStore.get().sessions.find((s) => s.id === 's1')?.kbName, '部署库', '乐观更新 kbName')
+  const patch = calls.find((c) => c.url === '/sessions/s1' && c.method === 'PATCH')
+  assert.deepEqual(JSON.parse(patch!.body!), { kb: '部署库' })
+  await sessionsStore.bindKb('s1', null)
+  assert.equal(sessionsStore.get().sessions.find((s) => s.id === 's1')?.kbName, null, '解绑清空 kbName')
+  const unbind = calls.filter((c) => c.method === 'PATCH').at(-1)
+  assert.deepEqual(JSON.parse(unbind!.body!), { kb: null })
+})
+
+test('P1 bindKb: a failed PATCH rejects and leaves the row untouched', async () => {
+  listed = [{ id: 's1', title: 'Chat one', updated_at: 1 }]
+  await sessionsStore.refresh()
+  globalThis.fetch = (async () => new Response('no', { status: 500 })) as typeof fetch
+  await assert.rejects(() => sessionsStore.bindKb('s1', 'X'))
+  assert.equal(sessionsStore.get().sessions.find((s) => s.id === 's1')?.kbName ?? null, null, '失败不得乐观更新')
+})
+
+test('P1 normalizeSession carries kb_id/kb_name from /api/sessions rows', async () => {
+  listed = [{ id: 's1', title: 'Chat one', updated_at: 1, kb_id: 3, kb_name: '部署库' }]
+  await sessionsStore.refresh()
+  const row = sessionsStore.get().sessions.find((s) => s.id === 's1')
+  assert.equal(row?.kbId, 3)
+  assert.equal(row?.kbName, '部署库')
+})
+
 test('a failed list keeps the rows and reports an error; the next good list clears it', async () => {
   listed = [{ id: 'a', title: 'A' }]
   await sessionsStore.refresh()
@@ -197,4 +226,13 @@ test('while someone listens, a finished turn refreshes the list once, shortly af
   await new Promise((r) => setTimeout(r, SETTLE_REFRESH_MS + 50))
   assert.equal(lists(), 2, 'watching again')
   again()
+})
+
+// ── tool-permission-mode Task 6：会话行回显 tool_mode ──
+test('normalizeSession passes tool_mode through; absent stays undefined', async () => {
+  const { normalizeSession } = await import('./api')
+  const withMode = normalizeSession({ id: 'a', title: 'T', tool_mode: 'view' })
+  assert.equal(withMode?.toolMode, 'view')
+  const without = normalizeSession({ id: 'b', title: 'U' })
+  assert.equal(without?.toolMode, undefined)
 })

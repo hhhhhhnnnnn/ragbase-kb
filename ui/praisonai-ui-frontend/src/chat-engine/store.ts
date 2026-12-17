@@ -559,6 +559,8 @@ export interface ApprovalDecision {
 
 export interface SendOptions {
   agentName?: string
+  /** 工具权限三档（tool-permission-mode）：带才发，不带沿用会话列。 */
+  toolMode?: 'view' | 'ask' | 'allow'
   attachmentIds?: string[]
   attachments?: AiuiMessage['attachments']
   /** Answer the last question again (the server replaces the old answer in history). */
@@ -789,6 +791,7 @@ export const threadStore = {
         sessionId: sid,
         text,
         agentName: opts.agentName,
+        toolMode: opts.toolMode,
         attachmentIds: opts.attachmentIds,
         signal: ac.signal,
         clientTurnId: turn.id,

@@ -51,6 +51,8 @@ export interface SendArgs {
   sessionId: string
   text: string
   agentName?: string
+  /** 工具权限三档（tool-permission-mode）：带才发，不带不发（契约噪声纪律）。 */
+  toolMode?: 'view' | 'ask' | 'allow'
   attachmentIds?: string[]
   signal: AbortSignal
   onEvent: (ev: WireEvent) => void
@@ -179,13 +181,16 @@ function parseSseFrame(frame: string): WireEvent | null {
 export function createSseTransport(base = ''): AiuiTransport {
   return {
     kind: 'sse',
-    async send({ sessionId, text, agentName, attachmentIds, signal, onEvent, onStart }) {
+    async send({ sessionId, text, agentName, toolMode, attachmentIds, signal, onEvent, onStart }) {
       const res = await fetch(`${base}/run`, {
         method: 'POST',
         headers: jsonHeaders,
         credentials: 'same-origin',
         // /run reads attachment_ids the same way the WebSocket chat does.
-        body: JSON.stringify({ message: text, session_id: sessionId, agent: agentName, attachment_ids: attachmentIds }),
+        body: JSON.stringify({
+          message: text, session_id: sessionId, agent: agentName, attachment_ids: attachmentIds,
+          ...(toolMode ? { tool_mode: toolMode } : {}),
+        }),
         signal,
       })
       if (!res.ok || !res.body) throw new Error(`The server answered HTTP ${res.status}`)
@@ -709,7 +714,7 @@ export function createWsTransport(options: WsTransportOptions = {}): WsTransport
     },
     connect,
     close: shutdown,
-    async send({ sessionId, text, agentName, attachmentIds, signal, onEvent, onStart, clientTurnId, regenerate }) {
+    async send({ sessionId, text, agentName, toolMode, attachmentIds, signal, onEvent, onStart, clientTurnId, regenerate }) {
       if (signal.aborted) return
       try {
         await connect()
@@ -749,6 +754,7 @@ export function createWsTransport(options: WsTransportOptions = {}): WsTransport
           agent_name: agentName,
           attachment_ids: attachmentIds,
           client_turn_id: turn.clientTurnId,
+          ...(toolMode ? { tool_mode: toolMode } : {}),
           ...(regenerate ? { regenerate: true } : {}),
         })
         if (!sent) {

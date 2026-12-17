@@ -648,3 +648,53 @@ test('parseRunSnapshot keeps only well-formed runs and defaults the rest', () =>
   assert.deepEqual(parseRunSnapshot(undefined), [])
   assert.deepEqual(parseRunSnapshot([{ run_id: 'R' }]), [{ runId: 'R', clientTurnId: undefined, question: '', adoptable: false, lastSeq: 0, events: [] }])
 })
+
+
+// ── tool-permission-mode Task 6：send 携带 tool_mode（带才发，不带不发） ──
+
+function wsSettle(sid: string) {
+  const ws = last()
+  ws.emit({ type: 'run_started', session_id: sid, run_id: 'R' })
+  ws.emit({ type: 'run_completed', session_id: sid, run_id: 'R', content: 'ok' })
+}
+
+test('WS send carries tool_mode on the chat payload when set', async () => {
+  const t = makeWs()
+  const p = t.send({ sessionId: 'S1', text: 'hi', toolMode: 'view', signal: new AbortController().signal, onEvent: () => {} })
+  await flush()
+  const chat = last().ofType('chat')[0]
+  assert.equal(chat.tool_mode, 'view')
+  wsSettle('S1')
+  await p
+  t.close()
+})
+
+test('WS send omits tool_mode from the chat payload when not set', async () => {
+  const t = makeWs()
+  const p = t.send({ sessionId: 'S2', text: 'again', signal: new AbortController().signal, onEvent: () => {} })
+  await flush()
+  const chat = last().ofType('chat')[0]
+  assert.ok(!('tool_mode' in chat), '不带 toolMode 时 payload 不得出现该键')
+  wsSettle('S2')
+  await p
+  t.close()
+})
+
+test('SSE run body carries tool_mode only when set', async () => {
+  const g = globalThis as { fetch?: unknown }
+  const prev = g.fetch
+  const bodies: string[] = []
+  g.fetch = (async (_url: unknown, init?: { body?: string }) => {
+    bodies.push(String(init?.body))
+    return new Response('data: {"type":"run_completed"}\n\n', { status: 200 })
+  }) as unknown as typeof fetch
+  try {
+    const sse = createSseTransport()
+    await sse.send({ sessionId: 'S', text: 'x', toolMode: 'allow', signal: new AbortController().signal, onEvent: () => {} })
+    assert.match(bodies[0], /"tool_mode":"allow"/)
+    await sse.send({ sessionId: 'S', text: 'x', signal: new AbortController().signal, onEvent: () => {} })
+    assert.ok(!bodies[1].includes('tool_mode'), '不带 toolMode 时 body 不得出现该键')
+  } finally {
+    g.fetch = prev
+  }
+})

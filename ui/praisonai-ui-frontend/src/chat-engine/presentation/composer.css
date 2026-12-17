@@ -67,6 +67,128 @@
   }
 }
 
+/* ── 工具权限三档触发器（tool-permission-mode Task 6）：
+   模型按钮的语法槽邻居（附件钮右侧），菜单向上浮出；tokens only。 ── */
+[data-variant] [data-composer-toolmode] {
+  position: relative;
+  min-width: 0;
+}
+
+[data-variant] [data-composer-toolmode-trigger] {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 8px;
+  border: none;
+  background: none;
+  border-radius: var(--radius-md, 8px);
+  font-size: var(--text-xs, 13px);
+  font-weight: 500;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+
+[data-variant] [data-composer-toolmode-trigger] span[data-label] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-variant] [data-composer-toolmode-trigger] svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+[data-variant] [data-composer-toolmode-trigger] [data-chevron] {
+  color: var(--ui-text-3, var(--muted-foreground));
+}
+
+[data-variant] [data-composer-toolmode-trigger]:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+[data-variant] [data-composer-toolmode-trigger]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+[data-variant] [data-composer-toolmode-menu] {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  width: 344px;
+  max-width: min(80vw, 344px);
+  z-index: var(--z-popover, 70);
+  background: var(--popover);
+  border: 1px solid var(--ui-hairline, var(--border));
+  border-radius: 12px;
+  box-shadow: var(--shadow-md);
+  padding: 6px;
+}
+
+[data-variant] [data-composer-toolmode-menu] [data-tool-mode] {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: none;
+  background: none;
+  border-radius: 8px;
+  text-align: left;
+  cursor: pointer;
+}
+
+[data-variant] [data-composer-toolmode-menu] [data-tool-mode]:hover {
+  background: var(--ui-row-hover, var(--muted));
+}
+
+[data-variant] [data-composer-toolmode-menu] [data-tool-mode].selected {
+  background: var(--ui-accent-soft);
+}
+
+[data-variant] [data-composer-toolmode-menu] [data-tool-mode] svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--muted-foreground);
+}
+
+[data-variant] [data-composer-toolmode-menu] [data-tool-mode].selected svg {
+  color: var(--accent);
+}
+
+[data-variant] [data-composer-toolmode-menu] [data-tool-mode].selected [data-mode-label] {
+  color: var(--accent);
+}
+
+[data-variant] [data-composer-toolmode-menu] [data-tool-mode] [data-check] {
+  margin-left: auto;
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--accent);
+}
+
+[data-variant] [data-composer-toolmode-menu] [data-menu-note] {
+  font-size: var(--text-2xs, 12px);
+  color: var(--muted-foreground);
+  padding: 6px 10px 4px;
+  border-top: 1px solid var(--ui-hairline, var(--border));
+  margin-top: 4px;
+}
+
+@media (max-width: 479.98px) {
+  /* 手机收窄：触发器只留图标+chevron（档名进菜单），与模型按钮的电话策略一致 */
+  [data-variant] [data-composer-toolmode-trigger] span[data-label] {
+    display: none;
+  }
+}
+
 /* Send with nothing to send: the muted fill, not the accent at half opacity
    (a washed-out accent reads as broken). */
 [data-variant] form [aria-label='Send']:is(:disabled, [aria-disabled='true']) {

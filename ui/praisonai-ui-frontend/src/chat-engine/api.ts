@@ -18,6 +18,11 @@ export interface ChatSession {
   agent?: string
   platform?: string
   updatedAt?: number
+  /** ragbase P1：绑定的知识库（/api/sessions 行携带；未绑定 null）。 */
+  kbId?: number | null
+  kbName?: string | null
+  /** ragbase 工具权限三档（tool-permission-mode）：/api/sessions 行回显会话列值。 */
+  toolMode?: 'view' | 'ask' | 'allow'
 }
 
 export interface ChatAgent {
@@ -62,6 +67,11 @@ export function normalizeSession(s: Json): ChatSession | null {
     agent: str(s.agent_id) ?? str(s.agent),
     platform,
     updatedAt: ts(s.updated_at) ?? ts(s.created_at),
+    kbId: typeof s.kb_id === 'number' ? s.kb_id : null, // ragbase P1
+    kbName: str(s.kb_name) ?? null, // ragbase P1
+    toolMode: s.tool_mode === 'view' || s.tool_mode === 'ask' || s.tool_mode === 'allow'
+      ? (s.tool_mode as 'view' | 'ask' | 'allow')
+      : undefined, // ragbase 工具权限三档
   }
 }
 
@@ -90,6 +100,17 @@ export async function deleteSession(id: string): Promise<void> {
   const res = await fetch(`/sessions/${encodeURIComponent(id)}`, { method: 'DELETE', credentials: 'same-origin' })
   // 404: already gone (or never persisted) — the outcome the user asked for.
   if (!res.ok && res.status !== 404) throw new Error(`Delete failed (HTTP ${res.status})`)
+}
+
+/** ragbase P1：锁定/解除锁定知识库（P2 语义：`kb` 为 null = 不锁定，检索全部知识库）。 */
+export async function bindSessionKb(id: string, kb: string | null): Promise<void> {
+  const res = await fetch(`/sessions/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'same-origin',
+    body: JSON.stringify({ kb }),
+  })
+  if (!res.ok) throw new Error(res.status === 404 ? 'This chat no longer exists' : `锁定失败 (HTTP ${res.status})`)
 }
 
 export async function fetchAgents(): Promise<ChatAgent[]> {

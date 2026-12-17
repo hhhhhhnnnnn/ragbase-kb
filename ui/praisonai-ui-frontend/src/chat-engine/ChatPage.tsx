@@ -37,6 +37,7 @@ import { SessionRail } from './SessionRail'
 import { chatTransport, sessionsStore } from './sessionsStore'
 import { threadStore } from './store'
 import { Thread, type PresentationHost, type ThreadPresentation } from './Thread'
+import type { ToolMode } from './presentation/ComposerToolMode'
 import type { AiuiTransport } from './transports'
 import { DEFAULT_STARTERS, fillPrompts, starterIcons } from './starters'
 import { connectionLabel } from './util'
@@ -185,6 +186,7 @@ export default function ChatPage({ page, transport: transportProp, embedded }: C
   }, [embedded, initial])
   const [agents, setAgents] = useState<ChatAgent[]>([])
   const [agent, setAgent] = useState(embedded?.agent ?? '')
+  const [toolMode, setToolMode] = useState<ToolMode>('ask')
   const [starters, setStarters] = useState<AiuiStarter[] | undefined>(undefined)
   const [welcome, setWelcome] = useState(embedded?.welcome ?? '')
   const [query, setQuery] = useState('')
@@ -281,6 +283,7 @@ export default function ChatPage({ page, transport: transportProp, embedded }: C
     sessionId,
     transport,
     agentName: agent || undefined,
+    toolMode,
     starters,
     onSessionCreated: onCreated,
     onError: setNotice,
@@ -288,6 +291,14 @@ export default function ChatPage({ page, transport: transportProp, embedded }: C
     // Servers that report it (site.feedbackEnabled); older ones are found out on the first 403.
     feedback: manifest?.site.feedbackEnabled !== false,
   })
+
+  // 工具权限三档（tool-permission-mode）：随每轮发送（服务端持久化会话列）；
+  // 切换会话时从 /api/sessions 行恢复显示。无 KB 绑定差异——三档对 rag 会话正交。
+  useEffect(() => {
+    if (!threadSessionId) return
+    const row = sessionsStore.get().sessions.find((s) => s.id === threadSessionId)
+    setToolMode(row?.toolMode ?? 'ask')
+  }, [threadSessionId])
 
   // An unsent draft is kept when the page unmounts and put back when it
   // returns (a prefill event, handled below, still wins).
@@ -441,6 +452,8 @@ export default function ChatPage({ page, transport: transportProp, embedded }: C
               starterIcons={icons}
               presentation={presentation}
               welcome={welcome || undefined}
+              toolMode={toolMode}
+              onToolModeChange={setToolMode}
             />
           </AssistantRuntimeProvider>
         </div>

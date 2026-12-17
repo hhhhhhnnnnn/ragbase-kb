@@ -31,6 +31,9 @@ export interface SessionSummary {
   platform?: string
   /** Epoch milliseconds. */
   updatedAt?: number
+  /** ragbase P1：绑定的知识库（未绑定 null）。 */
+  kbId?: number | null
+  kbName?: string | null
 }
 
 export interface SessionsState {
@@ -49,6 +52,8 @@ export interface SessionsFeed extends Feed<SessionsState> {
   rename(id: string, title: string): Promise<void>
   remove(id: string): Promise<void>
   refresh(): Promise<void>
+  /** ragbase P1：绑定/解绑知识库（null 解绑）。 */
+  bindKb(id: string, kb: string | null): Promise<void>
 }
 
 // ── chat ─────────────────────────────────────────────────────────────
@@ -143,7 +148,7 @@ export interface ChatFeed extends Feed<ChatState> {
    * Send `text` in the open chat (a new chat when none is open) and bring the
    * chat page on screen. Optional: a provider without it only prefills.
    */
-  send?(text: string, opts?: { agentName?: string }): Promise<void>
+  send?(text: string, opts?: { agentName?: string; toolMode?: 'view' | 'ask' | 'allow' }): Promise<void>
   /** Stop the running reply. */
   cancel(): Promise<void>
   /**

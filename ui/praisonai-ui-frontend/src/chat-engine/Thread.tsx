@@ -48,6 +48,8 @@ import type { ChatPresentation } from '@/sdk/layouts'
 import { cn } from '@/lib/utils'
 import { LazyBoundary } from './parts/LazyBoundary'
 import { useDecision, type InlineGateProps } from './presentation/decision'
+import { ComposerToolMode, type ToolMode } from './presentation/ComposerToolMode'
+export type { ToolMode } from './presentation/ComposerToolMode'
 import { commandLabel, commandOf } from './presentation/command'
 import { APPROVAL_ERROR, APPROVAL_PENDING, PENDING_APPROVAL, SEGMENT, STEP, type AiuiStep } from './protocol'
 import { formatDuration, safeUrl } from './util'
@@ -375,13 +377,16 @@ const A2uiPart: FC<DataMessagePartProps<{ surface_id?: string; messages?: Record
   )
 }
 
-type Ref = { name?: string; title?: string; source?: string; content?: string; url?: string }
+type Ref = { name?: string; title?: string; source?: string; content?: string; url?: string; kb_name?: string }
 
 const ReferencesPart: FC<DataMessagePartProps<{ query?: string; references: Ref[] }>> = ({ data }) => (
   <div className="my-2 flex min-w-0 flex-wrap items-center gap-1.5" data-part="references">
     <span className="mr-0.5 text-xs text-muted-foreground">Sources</span>
     {(data.references ?? []).map((r: Ref, i: number) => {
-      const name = r.title ?? r.name ?? r.source ?? r.url ?? `Source ${i + 1}`
+      // ragbase P2 融合检索：refs 带 kb_name → 显示「库名 · 文件名」区分跨库同名文件；
+      // 旧数据无 kb_name → 原样显示文件名
+      const base = r.title ?? r.name ?? r.source ?? r.url ?? `Source ${i + 1}`
+      const name = r.kb_name ? `${r.kb_name} · ${base}` : base
       const chip = (
         <>
           <span className="tabular-nums text-muted-foreground">[{i + 1}]</span>
@@ -636,7 +641,10 @@ const ComposerVoice: FC = () => {
   )
 }
 
-const Composer: FC<{ placeholder?: string; notice?: ComposerNotice | null }> = ({ placeholder, notice }) => (
+const Composer: FC<{ placeholder?: string; notice?: ComposerNotice | null;
+                     toolMode?: ToolMode; onToolModeChange?: (m: ToolMode) => void }> = (
+  { placeholder, notice, toolMode, onToolModeChange },
+) => (
   <>
     {notice && (
       <div className="mb-2 flex items-start gap-2 rounded-lg bg-muted px-3 py-2 text-sm text-foreground" role="alert">
@@ -658,12 +666,15 @@ const Composer: FC<{ placeholder?: string; notice?: ComposerNotice | null }> = (
             <Paperclip />
           </Button>
         </ComposerPrimitive.AddAttachment>
+        {onToolModeChange && (
+          <ComposerToolMode value={toolMode ?? 'ask'} onChange={onToolModeChange} />
+        )}
         <ComposerPrimitive.Input
           rows={1}
           autoFocus={finePointer()}
           placeholder={placeholder ?? 'Message…'}
           aria-label="Message"
-          className="max-h-[40vh] min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-[1.45] text-foreground outline-none placeholder:text-muted-foreground"
+          className="max-h-[40vh] min-h-[84px] min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-[1.45] text-foreground outline-none placeholder:text-muted-foreground"
         />
         <ComposerVoice />
         <AuiIf condition={(s) => !s.thread.isRunning && !s.composer.isEmpty}>
@@ -713,6 +724,10 @@ export interface ThreadProps {
   presentation?: ThreadPresentation
   /** The app's greeting (`@aiui.welcome`), shown as plain text on an empty thread. */
   welcome?: string
+  /** 工具权限三档（tool-permission-mode）：composer 触发器的当前档（缺省 ask）。
+   *  传 onToolModeChange 才挂载触发器（其他布局线程不受影响）。 */
+  toolMode?: ToolMode
+  onToolModeChange?: (mode: ToolMode) => void
 }
 
 const ThreadSkeleton: FC = () => (
@@ -759,7 +774,7 @@ function focusComposerEnd(from: HTMLElement) {
   })
 }
 
-export const Thread: FC<ThreadProps> = memo(({ title, subtitle, placeholder, loading, notice, sessionId, fillPrompts, starterIcons, presentation, welcome }) => {
+export const Thread: FC<ThreadProps> = memo(({ title, subtitle, placeholder, loading, notice, sessionId, fillPrompts, starterIcons, presentation, welcome, toolMode, onToolModeChange }) => {
   const parts = usePartComponents()
   const chat = presentation?.chat
   const host = presentation?.host
@@ -865,7 +880,7 @@ export const Thread: FC<ThreadProps> = memo(({ title, subtitle, placeholder, loa
           </div>
           {/* A layout that pins open approvals puts them here, above the composer. */}
           {presentation?.host && <presentation.host.Pinned presentation={presentation} />}
-          <Composer placeholder={placeholder} notice={notice} />
+          <Composer placeholder={placeholder} notice={notice} toolMode={toolMode} onToolModeChange={onToolModeChange} />
         </ThreadPrimitive.ViewportFooter>
       </ThreadPrimitive.Viewport>
     </ThreadPrimitive.Root>

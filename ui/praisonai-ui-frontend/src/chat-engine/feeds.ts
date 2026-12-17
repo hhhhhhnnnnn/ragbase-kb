@@ -71,6 +71,7 @@ export function createSessionsFeed({ show }: FeedOptions = {}): SessionsFeed {
     rename: (id, title) => sessionsStore.rename(id, title),
     remove: (id) => sessionsStore.remove(id, chatTransport()),
     refresh: () => sessionsStore.refresh(),
+    bindKb: (id, kb) => sessionsStore.bindKb(id, kb), // ragbase P1
   }
 }
 
@@ -128,7 +129,7 @@ export function createChatFeed({ show, transport: transportOpt }: FeedOptions = 
       const created = !sid
       // A new chat gets a client-minted id, as the chat page's own composer does.
       if (!sid) sid = newSessionId()
-      const sent = threadStore.send(transport(), sid, text, { agentName: opts.agentName })
+      const sent = threadStore.send(transport(), sid, text, { agentName: opts.agentName, toolMode: opts.toolMode })
       if (created) sessionsStore.noteCreated(sid)
       show?.()
       await sent

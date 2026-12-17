@@ -104,7 +104,7 @@ function withLayout(c: ChatPresentation) {
 }
 
 /** What ChatPage does with meta.chat, around a plain external-store runtime. */
-function Harness({ sid }: { sid: string | null }) {
+function Harness({ sid, toolMode }: { sid: string | null; toolMode?: 'view' | 'ask' | 'allow' }) {
   const thread = threadStore.get(sid)
   const runtime = useExternalStoreRuntime({
     messages: thread.messages,
@@ -113,7 +113,7 @@ function Harness({ sid }: { sid: string | null }) {
     onNew: async () => undefined,
   })
   const presentation = chat ? { chat, host: loaded ? host : null, sessionId: sid } : undefined
-  return createElement(AssistantRuntimeProvider, { runtime }, createElement(Thread, { sessionId: sid ?? undefined, presentation }))
+  return createElement(AssistantRuntimeProvider, { runtime }, createElement(Thread, { sessionId: sid ?? undefined, presentation, toolMode, onToolModeChange: () => {} }))
 }
 
 let session: ReturnType<typeof sortingSession>
@@ -134,7 +134,7 @@ afterEach(async () => {
   resetSessionsForTests()
 })
 
-const render = () => html(createElement(Harness, { sid }))
+const render = (extra?: { toolMode?: 'view' | 'ask' | 'allow' }) => html(createElement(Harness, { sid, ...extra }))
 
 test('without a layout the thread is as before: no variant, the inline gate', async () => {
   const out = await render()
@@ -360,4 +360,19 @@ test('resultLine: the first line of a tool\'s output for its row', async () => {
   assert.equal(resultLine({ n: 1 }), '', 'structured data has no one-line summary')
   assert.equal(resultLine(undefined), '')
   assert.equal(resultLine('x'.repeat(300)).length, 160)
+})
+
+// ── tool-permission-mode Task 6：composer 内的工具权限触发器 ──
+
+test('the composer carries the tool mode trigger, defaulting to ask', async () => {
+  const out = await render()
+  assert.match(out, /data-composer-toolmode/)
+  assert.match(out, /每次询问/)
+})
+
+test('the toolMode prop names the mode; allow warns about direct execution', async () => {
+  const out = await render({ toolMode: 'allow' })
+  assert.match(out, /data-composer-toolmode/)
+  assert.match(out, /完全同意/)
+  assert.match(out, /名单内工具将直接执行/)
 })

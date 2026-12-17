@@ -20,6 +20,7 @@ import { convertMessage } from './convert'
 import { isLastReply } from './util'
 import { threadStore, type SessionThread } from './store'
 import { canRegenerate, createSseTransport, type AiuiTransport } from './transports'
+import type { ToolMode } from './presentation/ComposerToolMode'
 import type { AiuiMessage } from './protocol'
 
 export interface AiuiStarter {
@@ -38,6 +39,8 @@ export interface UseAiuiRuntimeOptions {
   onSessionCreated?: (sessionId: string) => void
   transport?: AiuiTransport
   agentName?: string
+  /** 工具权限三档（tool-permission-mode）：随每轮发送，服务端持久化到会话列。 */
+  toolMode?: ToolMode
   starters?: AiuiStarter[]
   historyUrl?: (sid: string) => string
   /** User-facing problems the runtime would otherwise swallow (e.g. an attachment over 10 MB). */
@@ -134,6 +137,7 @@ export function useAiuiRuntime(opts: UseAiuiRuntimeOptions) {
     optsRef.current.onSend?.()
     const p = threadStore.send(transport, sid, text, {
       agentName: optsRef.current.agentName,
+      toolMode: optsRef.current.toolMode,
       attachmentIds: attachments?.map((a) => a.id),
       attachments,
       regenerate: !!regenerate,
