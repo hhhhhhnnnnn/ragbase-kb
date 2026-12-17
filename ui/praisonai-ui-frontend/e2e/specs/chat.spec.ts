@@ -756,3 +756,20 @@ test.describe('session rail on a touch screen', () => {
     await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeVisible()
   })
 })
+
+test('the tool mode trigger switches modes and the next turn carries tool_mode', async ({ page }) => {
+  const frames = recordSentFrames(page)
+  await openChat(page, 'ws')
+  const trigger = page.locator('[data-composer-toolmode-trigger]')
+  await expect(trigger).toContainText('每次询问')
+  await trigger.click()
+  await page.getByRole('menuitemradio', { name: /仅查看/ }).click()
+  await expect(trigger).toContainText('仅查看')
+  await send(page, 'plain tool mode')
+  await waitForRunEnd(page)
+  const chat = frames.find((f) => f.type === 'chat')
+  expect(chat?.tool_mode, 'the chat frame names the selected mode').toBe('view')
+  // The server persists the mode on the conversation: a reload restores it.
+  await page.reload()
+  await expect(page.locator('[data-composer-toolmode-trigger]')).toContainText('仅查看')
+})

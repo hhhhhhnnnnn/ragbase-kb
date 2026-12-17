@@ -317,3 +317,16 @@ test('chat: the live connection reaches the feed for a new chat too (no session)
   assert.equal(n, seen, 'no calls after unsubscribe')
   threadStore.setConnection(undefined)
 })
+
+test('chat: send passes toolMode through to the transport alongside agentName', async () => {
+  const f = fakeTransport()
+  const sent: SendArgs[] = []
+  const t: AiuiTransport = { ...f.t, send: (args) => (sent.push(args), f.t.send(args)) }
+  const feed = createChatFeed({ show: () => {}, transport: t })
+  const p = feed.send!('mode check', { agentName: 'Coder', toolMode: 'view' })
+  await tick()
+  assert.equal(sent[0].toolMode, 'view')
+  assert.equal(sent[0].agentName, 'Coder')
+  await threadStore.cancel(t, sessionsStore.get().activeId!)
+  await p
+})

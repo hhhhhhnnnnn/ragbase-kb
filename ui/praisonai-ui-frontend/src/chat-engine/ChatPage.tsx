@@ -186,7 +186,6 @@ export default function ChatPage({ page, transport: transportProp, embedded }: C
   }, [embedded, initial])
   const [agents, setAgents] = useState<ChatAgent[]>([])
   const [agent, setAgent] = useState(embedded?.agent ?? '')
-  const [toolMode, setToolMode] = useState<ToolMode>('ask')
   const [starters, setStarters] = useState<AiuiStarter[] | undefined>(undefined)
   const [welcome, setWelcome] = useState(embedded?.welcome ?? '')
   const [query, setQuery] = useState('')
@@ -279,6 +278,26 @@ export default function ChatPage({ page, transport: transportProp, embedded }: C
     [embedded],
   )
 
+  // 工具权限三档（tool-permission-mode）：档位在渲染路径从 sessions 快照**派生**——
+  // 会话行晚到（刷新 ?session=X 后列表才加载）也会跟随行值，绝不把已持久化的
+  // view/allow 静默降回 ask（降级 = 下一轮重新放宽权限）。用户本会话内明确点选
+  // 过的档位优先于（可能滞后的）列表行。
+  const sessionsSnap = useSyncExternalStore(
+    sessionsStore.subscribe,
+    sessionsStore.get,
+    sessionsStore.get,
+  )
+  const sessionRow = sessionId
+    ? sessionsSnap.sessions.find((s) => s.id === sessionId)
+    : undefined
+  const [picked, setPicked] = useState<{ sid: string | null; mode: ToolMode } | null>(null)
+  const toolMode: ToolMode =
+    picked && picked.sid === sessionId ? picked.mode : (sessionRow?.toolMode ?? 'ask')
+  const changeToolMode = useCallback(
+    (m: ToolMode) => setPicked({ sid: sessionId ?? null, mode: m }),
+    [sessionId],
+  )
+
   const { runtime, thread, setComposerText, sessionId: threadSessionId } = useAiuiRuntime({
     sessionId,
     transport,
@@ -291,14 +310,6 @@ export default function ChatPage({ page, transport: transportProp, embedded }: C
     // Servers that report it (site.feedbackEnabled); older ones are found out on the first 403.
     feedback: manifest?.site.feedbackEnabled !== false,
   })
-
-  // 工具权限三档（tool-permission-mode）：随每轮发送（服务端持久化会话列）；
-  // 切换会话时从 /api/sessions 行恢复显示。无 KB 绑定差异——三档对 rag 会话正交。
-  useEffect(() => {
-    if (!threadSessionId) return
-    const row = sessionsStore.get().sessions.find((s) => s.id === threadSessionId)
-    setToolMode(row?.toolMode ?? 'ask')
-  }, [threadSessionId])
 
   // An unsent draft is kept when the page unmounts and put back when it
   // returns (a prefill event, handled below, still wins).
@@ -453,7 +464,7 @@ export default function ChatPage({ page, transport: transportProp, embedded }: C
               presentation={presentation}
               welcome={welcome || undefined}
               toolMode={toolMode}
-              onToolModeChange={setToolMode}
+              onToolModeChange={changeToolMode}
             />
           </AssistantRuntimeProvider>
         </div>

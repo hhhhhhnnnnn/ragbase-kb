@@ -18,7 +18,7 @@ import ChatAside, { clampRatio, ratioBounds } from './presentation/Aside'
 import * as host from './presentation/host'
 import { reportBadge } from './presentation/regionState'
 import { Thread } from './Thread'
-import { resetSessionsForTests } from './sessionsStore'
+import { resetSessionsForTests, sessionsStore } from './sessionsStore'
 import { threadStore } from './store'
 import type { AiuiTransport, SendArgs } from './transports'
 import type { WireEvent } from './protocol'
@@ -375,4 +375,39 @@ test('the toolMode prop names the mode; allow warns about direct execution', asy
   assert.match(out, /data-composer-toolmode/)
   assert.match(out, /完全同意/)
   assert.match(out, /名单内工具将直接执行/)
+})
+
+test('a persisted tool mode restores from the sessions list (ChatPage derives the mode in render)', async () => {
+  // C2 回归钉：会话行晚于首帧到达（刷新 ?session=X）→ ChatPage 必须在渲染路径从
+  // sessions 快照派生档位，不得把已持久化的 view/allow 静默降回 ask（否则下一轮
+  // 发请求会重新放宽权限）。渲染 ChatPage 本体（Harness 直渲 Thread 不经过派生）。
+  const g = globalThis as Record<string, unknown>
+  const realFetch = globalThis.fetch
+  const prevLocation = (g as { location?: unknown }).location
+  ;(g as { location?: unknown }).location = { search: `?session=${encodeURIComponent(SID)}` }
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url === '/api/sessions') {
+      return new Response(
+        JSON.stringify({ sessions: [{ id: SID, title: 'T', tool_mode: 'view' }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ) as Response
+    }
+    return new Response('{}', { status: 404 })
+  }) as typeof fetch
+  try {
+    await sessionsStore.refresh()
+    globalThis.fetch = realFetch // 渲染前恢复：stub 的 404 会改变静态渲染下懒加载边界的解析
+    const page = { id: 'chat', title: 'Chat', kind: 'native' } as unknown as import('@/sdk/manifest').ShellPage
+    const ChatPage = (await import('./ChatPage')).default
+    const out = await html(createElement(ChatPage, { page, transport: session.t }))
+    assert.match(out, /data-composer-toolmode/)
+    assert.match(out, /仅查看/)
+    assert.doesNotMatch(out, /每次询问/)
+  } finally {
+    globalThis.fetch = realFetch
+    if (prevLocation === undefined) delete (g as { location?: unknown }).location
+    else (g as { location?: unknown }).location = prevLocation
+    resetSessionsForTests()
+  }
 })
