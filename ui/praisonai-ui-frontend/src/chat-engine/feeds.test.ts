@@ -291,7 +291,8 @@ function valueImports(entry: string): { files: Set<string>; packages: Set<string
 
 test('feeds import no assistant-ui, Thread, ChatPage, runtime hook or stylesheet', () => {
   const { files, packages } = valueImports(path.join(SRC, 'chat-engine', 'feeds.ts'))
-  const rel = [...files].map((f) => path.relative(SRC, f)).sort()
+  // 归一为 posix 风格：Windows 的 path.relative 产出反斜杠，断言按 posix 前缀比对
+  const rel = [...files].map((f) => path.relative(SRC, f).split(path.sep).join('/')).sort()
   assert.ok(rel.includes('chat-engine/sessionsStore.ts') && rel.includes('chat-engine/store.ts'), rel.join(', '))
   for (const banned of ['chat-engine/Thread.tsx', 'chat-engine/ChatPage.tsx', 'chat-engine/useAiuiRuntime.ts', 'chat-engine/convert.ts']) {
     assert.ok(!rel.includes(banned), `${banned} is in the feeds' import graph`)
