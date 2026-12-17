@@ -98,10 +98,17 @@ class MessageOut(BaseModel):
 class ChatIn(BaseModel):
     conversation_id: int
     query: str = Field(min_length=1)          # 空问题直接 422
-    # 默认即智能（设计 §10-1）：不传 mode 直接获得工具能力；非法值由 Literal → 422
-    mode: Literal["rag", "agent", "agent_with_kb"] = "agent_with_kb"
+    # P2：默认知识库问答（全库融合检索）；agent_with_kb 保留在 Literal 里供旧
+    # 客户端显式传入后归一（chat() 入口映射），非法值由 Literal → 422
+    mode: Literal["rag", "agent", "agent_with_kb"] = "rag"
     top_k: int | None = None                  # 可选覆盖 settings.chat_top_k
     score_threshold: float | None = None      # 可选覆盖；注意别用 or 判断（0.0 合法）
+    with_steps: bool = False
+    """run-ledger：step_start/step_end 帧开关。gateway/WS 通道恒 True；v1 契约直连
+    默认 False——默认帧序列与 v1 逐帧一致（前端零改动纪律）。"""
+    tool_mode: Literal["view", "ask", "allow"] | None = None
+    """工具权限三档（tool-permission-mode 计划）：None=沿用会话列值；显式值即更新会话列。
+    view=不装配任何工具直答；ask=现状（名单审批，默认档）；allow=名单内工具跳过审批直接执行。"""
 
 _TRANSPORTS = Literal["stdio", "sse", "streamable_http"]
 class McpConnectionCreate(BaseModel):
@@ -173,3 +180,32 @@ class McpConnectionPublic(BaseModel):
 class ResumeIn(BaseModel):
     conversation_id: int
     decision: Literal["approve","reject"] # 非法值->422(pydantic)
+
+
+# ── P3 技能（design §5.2）：own 隔离 CRUD；content ≤ 32_000 字符 ──
+
+class SkillCreate(BaseModel):
+    name: str = Field(pattern=r"^[\w-]{1,64}$", min_length=1)  # \w 含中文；进 agent 清单与 load_skill 参数
+    description: str = Field(default="", max_length=200)       # system 清单里的一行介绍
+    content: str = Field(min_length=1, max_length=32_000)      # 技能正文（markdown）
+    enabled: bool = True                                       # 终审 I1：创建带初值（对话框开关生效）
+
+class SkillUpdate(BaseModel):
+    name: str | None = Field(default=None, pattern=r"^[\w-]{1,64}$")
+    description: str | None = Field(default=None, max_length=200)
+    content: str | None = Field(default=None, min_length=1, max_length=32_000)
+    enabled: bool | None = None                                # 终审 I1：编辑可改
+
+class SkillEnabledIn(BaseModel):
+    enabled: bool
+
+class SkillOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    description: str
+    content: str
+    enabled: bool
+    create_time: datetime
+    update_time: datetime

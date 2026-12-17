@@ -73,3 +73,192 @@ def test_migration_up_adds_tool_mode_with_server_default(tmp_path, monkeypatch):
     command.downgrade(cfg, "-1")
     assert "tool_mode" not in _conv_columns(_db_path())
     command.upgrade(cfg, "head")  # 再升回来，为后续用例留 head 态
+
+
+# ── Task 4：chat() 生效逻辑 + 请求字段 + 持久化 ──────────────────────
+
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+import app.api.chat as chat_mod
+from app.api.deps import get_embedder, get_llm, get_store_factory
+from app.core.config import get_settings
+from app.db.base import get_session
+from app.main import create_app
+from app.security import Principal, get_current_user
+from tests.fakes import FakeChat, FakeEmbedder, make_store
+
+
+def _admin():
+    return Principal(id=0, username="api-token", is_admin=True)
+
+
+@pytest.fixture()
+def agent_client_factory(session, settings):
+    """造一个覆盖了会话/身份/LLM/嵌入/向量库的 TestClient（进入 lifespan，退出时收尾）。"""
+    made: list = []
+
+    def _make(llm):
+        app = create_app()
+        app.dependency_overrides[get_session] = lambda: session
+        app.dependency_overrides[get_current_user] = _admin
+        app.dependency_overrides[get_llm] = lambda: llm
+        app.dependency_overrides[get_embedder] = lambda: FakeEmbedder()
+        app.dependency_overrides[get_store_factory] = lambda: make_store(settings)
+        client = TestClient(app)
+        client.__enter__()
+        made.append(client)
+        return client
+
+    yield _make
+    for c in made:
+        c.__exit__(None, None, None)
+
+
+def _conv(session, title="tool-mode"):
+    from app.db.models import Conversation
+
+    conv = Conversation(title=title, user_id=0)
+    session.add(conv)
+    session.commit()
+    return conv
+
+
+def _capture_build_graph(monkeypatch):
+    """包一层记录 build_graph 实参再透传真实现（view/allow 装配断言用）。"""
+    real = chat_mod.build_graph
+    calls: list = []
+
+    def rec(*args, **kwargs):
+        calls.append({"args": args, "kw": kwargs})
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(chat_mod, "build_graph", rec)
+    return calls
+
+
+def _collect(client, payload):
+    with client.stream("POST", "/api/v1/chat", json=payload) as resp:
+        assert resp.status_code == 200
+        events = []
+        for line in resp.iter_lines():
+            if line.startswith("event:"):
+                events.append([line.split(":", 1)[1].strip(), None])
+            elif line.startswith("data:") and events:
+                events[-1][1] = json.loads(line.split(":", 1)[1].strip())
+    return [(n, d) for n, d in events]
+
+
+def test_view_mode_agent_has_no_tools(session, settings, monkeypatch, agent_client_factory):
+    """view 档 agent 请求：build_graph 收到 tools=None（无工具直答图），且不走 MCP 合流。"""
+    from app.db.models import Conversation
+
+    calls = _capture_build_graph(monkeypatch)
+    monkeypatch.setattr(chat_mod, "open_bundle",
+                        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("view 档不得合流 MCP")))
+    llm = FakeChat(tokens=["直接", "回答"])
+    client = agent_client_factory(llm)
+    conv = _conv(session)
+    events = _collect(client, {"conversation_id": conv.id, "query": "查一下",
+                               "mode": "agent", "tool_mode": "view"})
+    assert events[-1][0] == "done"
+    assert len(calls) == 1
+    assert calls[0]["args"][1] is None  # tools=None → 单节点直答图
+    row = session.get(Conversation, conv.id)
+    assert row.tool_mode == "view"  # 显式传入即持久化
+
+
+def test_allow_mode_passes_empty_approval_set(session, settings, monkeypatch, agent_client_factory):
+    """allow 档：approval_tools=set() 传参——即便 settings 配了名单也不打断。"""
+    monkeypatch.setattr(get_settings(), "approval_tools", ["web_search"])
+    calls = _capture_build_graph(monkeypatch)
+    llm = FakeChat(tokens=["已执行", "完成"],
+                   tool_script=[{"name": "web_search", "arguments": {"query": "x"}}])
+    client = agent_client_factory(llm)
+    conv = _conv(session)
+    events = _collect(client, {"conversation_id": conv.id, "query": "查一下",
+                               "mode": "agent", "tool_mode": "allow"})
+    names = [n for n, _ in events]
+    assert "approval_required" not in names  # 名单内工具不打断
+    assert names[-1] == "done"
+    assert calls[-1]["kw"]["approval_tools"] == set()
+
+
+def test_none_tool_mode_uses_conv_value(session, settings, monkeypatch, agent_client_factory):
+    """请求不带 tool_mode → 沿用会话列值（allow 列 → set() 传参）。"""
+    from app.db.models import Conversation
+
+    calls = _capture_build_graph(monkeypatch)
+    llm = FakeChat(tokens=["完成"])
+    client = agent_client_factory(llm)
+    conv = _conv(session)
+    conv.tool_mode = "allow"
+    session.commit()
+    _collect(client, {"conversation_id": conv.id, "query": "查一下", "mode": "agent"})
+    assert calls[-1]["kw"]["approval_tools"] == set()
+
+
+def test_chatin_tool_mode_literal_422(session):
+    """非法档位值 → 422（Literal 门）。"""
+    from app.api.deps import get_llm
+
+    app = create_app()
+    app.dependency_overrides[get_session] = lambda: session
+    app.dependency_overrides[get_current_user] = _admin
+    app.dependency_overrides[get_llm] = lambda: FakeChat(tokens=["x"])
+    conv = _conv(session)
+    with TestClient(app) as client:
+        r = client.post("/api/v1/chat", json={"conversation_id": conv.id,
+                                              "query": "q", "tool_mode": "off"})
+        assert r.status_code == 422
+
+
+def test_view_mode_rag_unaffected(session, settings, agent_client_factory):
+    """rag × view 正交：rag 分支零改动——no_hit/refs 帧照常，直答完成。"""
+    llm = FakeChat(tokens=["知识库", "回答"])
+    client = agent_client_factory(llm)
+    conv = _conv(session)  # 不绑 KB → no_hit
+    events = _collect(client, {"conversation_id": conv.id, "query": "问题",
+                               "mode": "rag", "tool_mode": "view"})
+    assert [n for n, _ in events] == ["no_hit", "delta", "delta", "done"]
+
+
+def test_pending_approval_survives_mode_switch(session, settings, monkeypatch, agent_client_factory):
+    """切 allow 前已冻结的审批轮：resume 决策通道照常（放行 → 执行 → 收尾）。"""
+    monkeypatch.setattr(get_settings(), "approval_tools", ["web_search"])
+    llm = FakeChat(tokens=["最终", "回答"],
+                   tool_script=[{"name": "web_search", "arguments": {"query": "x"}}])
+    client = agent_client_factory(llm)
+    conv = _conv(session)
+    ev1 = _collect(client, {"conversation_id": conv.id, "query": "查一下", "mode": "agent"})
+    assert [n for n, _ in ev1] == ["approval_required", "done"]  # ask 档冻结待审
+
+    from app.db.models import Conversation
+
+    conv.tool_mode = "allow"  # 中途切档（直接改列模拟选择器）
+    session.commit()
+    with client.stream("POST", "/api/v1/chat/resume",
+                       json={"conversation_id": conv.id, "decision": "approve"}) as resp:
+        assert resp.status_code == 200
+        events = []
+        for line in resp.iter_lines():
+            if line.startswith("event:"):
+                events.append(line.split(":", 1)[1].strip())
+    assert events == ["tool_call", "tool_result", "delta", "delta", "done"]
+
+
+def test_no_tool_mode_is_baseline_identical(session, settings, agent_client_factory):
+    """不带 tool_mode 的请求与显式 ask 档逐帧一致（additive 契约回归钉）。"""
+    llm = FakeChat(tokens=["直接", "回答"])
+    client = agent_client_factory(llm)
+    conv_a = _conv(session, "baseline")     # 不带字段
+    conv_b = _conv(session, "explicit")     # 显式 ask
+    seq_a = [n for n, _ in _collect(client, {"conversation_id": conv_a.id,
+                                             "query": "查一下", "mode": "agent"})]
+    seq_b = [n for n, _ in _collect(client, {"conversation_id": conv_b.id,
+                                             "query": "查一下", "mode": "agent",
+                                             "tool_mode": "ask"})]
+    assert seq_a == seq_b
+    assert "approval_required" not in seq_a
