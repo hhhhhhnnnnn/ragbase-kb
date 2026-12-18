@@ -660,7 +660,15 @@ const Composer: FC<{ placeholder?: string; notice?: ComposerNotice | null;
       <div className="flex flex-wrap gap-1.5 px-3 pt-2.5 empty:hidden">
         <ComposerPrimitive.Attachments>{() => <ComposerAttachment />}</ComposerPrimitive.Attachments>
       </div>
-      <div className="flex min-w-0 items-end gap-1 p-1.5">
+      {/* 文本通栏在上（占位与卡片左缘对齐）；控件行在下：附件 + 工具权限 + Send 靠右 */}
+      <ComposerPrimitive.Input
+        rows={1}
+        autoFocus={finePointer()}
+        placeholder={placeholder ?? 'Message…'}
+        aria-label="Message"
+        className="max-h-[40vh] min-h-[84px] w-full resize-none bg-transparent px-3 pb-1 pt-2 text-base leading-[1.45] text-foreground outline-none placeholder:text-muted-foreground"
+      />
+      <div className="flex min-w-0 items-center gap-1 px-1.5 pb-1.5" data-composer-controls="">
         <ComposerPrimitive.AddAttachment asChild>
           <Button variant="ghost" size="icon-sm" className="shrink-0 text-muted-foreground hover:text-foreground" aria-label="Attach files">
             <Paperclip />
@@ -669,30 +677,24 @@ const Composer: FC<{ placeholder?: string; notice?: ComposerNotice | null;
         {onToolModeChange && (
           <ComposerToolMode value={toolMode ?? 'ask'} onChange={onToolModeChange} />
         )}
-        <ComposerPrimitive.Input
-          rows={1}
-          autoFocus={finePointer()}
-          placeholder={placeholder ?? 'Message…'}
-          aria-label="Message"
-          className="max-h-[40vh] min-h-[84px] min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-base leading-[1.45] text-foreground outline-none placeholder:text-muted-foreground"
-        />
+        <div className="min-w-0 flex-1" />
         <ComposerVoice />
         <AuiIf condition={(s) => !s.thread.isRunning && !s.composer.isEmpty}>
           <ComposerPrimitive.Send asChild>
-            <Button size="icon-sm" className="shrink-0 rounded-lg" aria-label="Send">
+            <Button size="icon-sm" className="ml-auto shrink-0 rounded-lg" aria-label="Send">
               <ArrowUp />
             </Button>
           </ComposerPrimitive.Send>
         </AuiIf>
         {/* Nothing to send yet: the same button, aria-disabled (it keeps its place, fill and focus). */}
         <AuiIf condition={(s) => !s.thread.isRunning && s.composer.isEmpty}>
-          <Button type="button" size="icon-sm" className="shrink-0 rounded-lg" aria-label="Send" aria-disabled="true">
+          <Button type="button" size="icon-sm" className="ml-auto shrink-0 rounded-lg" aria-label="Send" aria-disabled="true">
             <ArrowUp />
           </Button>
         </AuiIf>
         <AuiIf condition={(s) => s.thread.isRunning}>
           <ComposerPrimitive.Cancel asChild>
-            <Button size="icon-sm" variant="secondary" className="shrink-0 rounded-lg" aria-label="Stop">
+            <Button size="icon-sm" variant="secondary" className="ml-auto shrink-0 rounded-lg" aria-label="Stop">
               <Square className="fill-current" />
             </Button>
           </ComposerPrimitive.Cancel>

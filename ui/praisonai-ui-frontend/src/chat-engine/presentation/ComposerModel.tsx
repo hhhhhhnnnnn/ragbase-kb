@@ -38,9 +38,9 @@ export function resetModelNameForTests(): void {
   model = null
 }
 
-/** The composer row the button joins (one thread is on screen at a time). */
+/** The composer controls row the button joins (one thread is on screen at a time). */
 function composerRow(): HTMLElement | null {
-  return document.querySelector<HTMLElement>('[data-aiui-thread] form textarea[aria-label="Message"]')?.parentElement ?? null
+  return document.querySelector<HTMLElement>('[data-aiui-thread] form [data-composer-controls]')
 }
 
 export function ModelButton({ name }: { name: string }): JSX.Element {
