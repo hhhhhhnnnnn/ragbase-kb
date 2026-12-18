@@ -1,65 +1,198 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>C · 终端会话</title>
+<title>方向 C · 常驻编辑双栏</title>
 <style>
-  :root{--bg:#0b0c10;--panel:#101218;--bd:#1f2230;--txt:#dfe2ee;--dim:#8a90a8;--acc:#7c83ff;--ok:#4a8f6d;--err:#e5696f;--mono:"Cascadia Code",Consolas,"Courier New",monospace}
-  *{margin:0;box-sizing:border-box;font-family:var(--mono)}
-  body{background:#08090c;color:var(--txt);padding:32px;display:grid;gap:48px}
-  .tag{font-size:12px;color:var(--dim);letter-spacing:.1em}
-  /* ── 登录态：终端窗口 ── */
-  .screen{height:520px;background:var(--bg);border:1px solid var(--bd);border-radius:12px;display:grid;place-items:center}
-  .term{width:460px;background:var(--panel);border:1px solid var(--bd);border-radius:10px;overflow:hidden;box-shadow:0 12px 40px #0009}
-  .tbar{height:30px;background:#151720;border-bottom:1px solid var(--bd);display:flex;align-items:center;gap:6px;padding:0 12px}
-  .td{width:10px;height:10px;border-radius:50%}
-  .tbar span{font-size:11px;color:var(--dim);margin-left:8px}
-  .body{padding:22px 24px;font-size:13px;display:grid;gap:10px;line-height:1.7}
-  .pr{color:var(--acc)} .ok{color:var(--ok)} .dim{color:var(--dim)}
-  .field{display:grid;grid-template-columns:64px 1fr;gap:10px;align-items:center}
-  .field b{color:var(--dim);font-weight:400;font-size:12px}
-  .field input{background:#0b0c10;border:1px solid var(--bd);border-radius:4px;height:30px;padding:0 10px;color:var(--txt);font-family:var(--mono);font-size:13px;outline:none}
-  .field input:focus{border-color:var(--acc)}
-  .go{margin-top:6px;background:none;border:1px solid var(--acc);color:var(--acc);border-radius:4px;height:32px;font-family:var(--mono);font-size:13px;cursor:pointer;width:130px}
-  .go:hover{background:#7c83ff14}
-  /* ── 应用内：VS Code 式状态条（顶栏） ── */
-  .app{height:220px;border:1px solid var(--bd);border-radius:12px;background:var(--bg);display:flex;flex-direction:column;overflow:hidden}
-  .status{height:28px;background:#12141c;border-bottom:1px solid var(--bd);display:flex;align-items:center;padding:0 14px;gap:16px;font-size:11px}
-  .st{color:var(--dim)} .st b{color:var(--txt);font-weight:400}
-  .me{margin-left:auto;display:flex;align-items:center;gap:10px}
-  .pill{border:1px solid var(--bd);border-radius:4px;padding:2px 10px;color:var(--acc)}
-  .out{color:var(--dim);cursor:pointer;border:none;background:none;font-size:11px}
-  .work{flex:1;display:grid;place-items:center;color:#34374a;font-size:12px}
+:root{
+  --bg:#ffffff; --fg:#18181b; --sidebar:#f7f7f8; --muted:#f4f4f5;
+  --border:#e4e4e7; --input:#d4d4d8; --subtle:#66666e; --muted-fg:#52525b;
+  --accent:#4f46e5; --accent-soft:rgba(79,70,229,.10);
+  --success:#15803d; --success-soft:#ecfdf3; --danger:#dc2626; --danger-soft:#fff5f5;
+  --shadow-sm:0 1px 2px rgba(24,24,27,.06),0 1px 3px rgba(24,24,27,.08);
+  --shadow-md:0 2px 4px rgba(24,24,27,.05),0 4px 12px rgba(24,24,27,.08);
+  --sans:"Geist",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:"Geist Mono",ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#ebebee;font-family:var(--sans);color:var(--fg);font-size:15px;line-height:1.6;padding:24px;display:flex;flex-direction:column;gap:28px;align-items:center}
+.screen{width:1440px;height:880px;background:var(--bg);border-radius:12px;border:1px solid var(--border);overflow:hidden;display:flex;box-shadow:var(--shadow-md)}
+.divider{width:1440px;text-align:center;font-size:13px;color:var(--subtle);margin-top:-12px}
+.divider b{color:var(--fg);font-weight:600}
+.shell{display:flex;width:100%;height:100%}
+.nav{width:256px;background:var(--sidebar);border-right:1px solid var(--border);display:flex;flex-direction:column;padding:12px 8px;gap:2px;flex-shrink:0}
+.brand{display:flex;align-items:center;gap:8px;padding:8px 10px 16px;font-weight:600;font-size:15px;letter-spacing:-.01em}
+.brand .mark{width:24px;height:24px;border-radius:7px;background:var(--accent);color:#fff;font-size:13px;font-weight:600;display:grid;place-items:center}
+.nav .grp{font-size:13px;font-weight:600;color:var(--subtle);padding:12px 10px 4px}
+.nav a{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:8px;font-size:14px;color:var(--muted-fg);text-decoration:none}
+.nav a .ic{width:16px;text-align:center;font-size:13px;opacity:.75}
+.nav a:hover{background:var(--muted)}
+.nav a.on{background:var(--accent-soft);color:var(--accent);font-weight:500}
+.main{flex:1;display:flex;flex-direction:column;min-width:0}
+.head{height:48px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;padding:0 16px;flex-shrink:0}
+.head .t{font-weight:600;font-size:15px;letter-spacing:-.01em}
+.head .agent{font-size:13px;color:var(--subtle)}
+.head .sp{flex:1}
+.kbd{font-size:12px;color:var(--subtle);border:1px solid var(--border);border-radius:6px;padding:2px 7px;background:var(--muted)}
+.btn{height:32px;border-radius:8px;font-size:14px;font-family:inherit;display:inline-flex;align-items:center;gap:6px;padding:0 12px;cursor:default;border:1px solid transparent}
+.btn.primary{background:var(--accent);color:#fff;font-weight:500}
+.btn.outline{border-color:var(--input);background:transparent;color:var(--fg)}
+.btn.sm{height:28px;font-size:13px;padding:0 10px}
+.btn.danger-o{border-color:var(--input);color:var(--danger)}
+.pill{display:inline-flex;align-items:center;gap:5px;font-size:12px;border-radius:999px;padding:2px 9px;font-weight:500}
+.pill .dot{width:6px;height:6px;border-radius:999px}
+.pill.ok{background:var(--success-soft);color:var(--success)}.pill.ok .dot{background:var(--success)}
+.pill.off{background:var(--muted);color:var(--subtle)}.pill.off .dot{background:var(--input)}
+.pill.t{background:var(--accent-soft);color:var(--accent);font-family:var(--mono);font-weight:500}
+.switch{width:32px;height:18px;border-radius:999px;background:var(--accent);position:relative;flex-shrink:0}
+.switch i{position:absolute;top:2px;right:2px;width:14px;height:14px;border-radius:999px;background:#fff}
+.switch.off{background:var(--input)}.switch.off i{left:2px;right:auto}
+.mono{font-family:var(--mono);font-size:13px}
+.search{height:28px;border:1px solid var(--input);border-radius:8px;font-size:13px;color:var(--subtle);display:flex;align-items:center;gap:6px;padding:0 9px;margin:0 8px 10px}
+
+/* 方向 C 骨架：窄列表 + 常驻编辑区（settings 分区卡） */
+.bodyC{flex:1;display:flex;min-height:0}
+.listC{width:280px;border-right:1px solid var(--border);display:flex;flex-direction:column;padding:12px 8px;flex-shrink:0}
+.listC .newbtn{margin-bottom:8px}
+.item{display:flex;align-items:center;gap:8px;height:40px;padding:0 10px;border-radius:8px;font-size:14px}
+.item .nm{font-weight:500;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item .dot{width:7px;height:7px;border-radius:999px;flex-shrink:0}
+.item .dot.on{background:var(--success)}
+.item .dot.off{background:var(--input)}
+.item:hover{background:var(--muted)}
+.item.sel{background:var(--accent-soft)}
+.item.sel .nm{color:var(--accent)}
+.listC .foot{margin-top:auto;font-size:12px;color:var(--subtle);padding:8px 10px}
+.editC{flex:1;overflow:hidden;display:flex;flex-direction:column}
+.edit-scroll{padding:16px 20px;overflow:hidden;display:flex;flex-direction:column;gap:14px}
+.e-head{display:flex;align-items:center;gap:10px}
+.e-head .nm{font-weight:600;font-size:17px;letter-spacing:-.01em}
+.e-head .sp{flex:1}
+.sect{border:1px solid var(--border);border-radius:12px;background:var(--bg);padding:4px 16px}
+.sect h3{font-size:13px;font-weight:600;color:var(--subtle);padding:10px 0 2px}
+.frow{display:flex;align-items:center;gap:16px;padding:9px 0;border-top:1px solid var(--border)}
+.frow:first-of-type{border-top:none}
+.frow .lb{width:130px;font-size:14px;font-weight:500;flex-shrink:0}
+.frow .lb .sub{display:block;font-size:12px;color:var(--subtle);font-weight:400}
+.frow .ct{flex:1;display:flex;align-items:center;gap:8px;max-width:520px}
+.frow .in{height:32px;border:1px solid var(--input);border-radius:8px;font-size:14px;padding:0 10px;display:flex;align-items:center;flex:1;color:var(--fg);font-family:var(--mono)}
+.frow .in.zh{font-family:var(--sans)}
+.frow .note{font-size:13px;color:var(--muted-fg)}
+.editC .savebar{margin-top:auto;border-top:1px solid var(--border);padding:10px 20px;display:flex;align-items:center;gap:10px;background:var(--muted)}
+.savebar .dirty{font-size:13px;color:var(--subtle)}
+.savebar .sp{flex:1}
 </style>
 </head>
 <body>
-  <div>
-    <div class="tag">① 登录态 · 终端窗口（提示符 + 按键式提交）</div>
-    <div class="screen">
-      <div class="term">
-        <div class="tbar"><div class="td" style="background:#e5696f"></div><div class="td" style="background:#c9a227"></div><div class="td" style="background:#4a8f6d"></div><span>ragbase — auth</span></div>
-        <div class="body">
-          <div><span class="pr">$</span> ragbase auth login <span class="dim">--host 127.0.0.1:8900</span></div>
-          <div class="ok">✓ server online · v0.1.0</div>
-          <div class="field"><b>username</b><input value="admin"></div>
-          <div class="field"><b>password</b><input type="password" value="········"></div>
-          <div class="dim">Enter 提交 · 会话有效期 7 天 · 凭据仅存本机</div>
-          <button class="go">[ 登 录 ]</button>
+
+<!-- ═══ 屏 1 · MCP 连接：列表 + 分区配置卡（常驻编辑） ═══ -->
+<div class="screen"><div class="shell">
+  <nav class="nav">
+    <div class="brand"><span class="mark">r</span>ragbase</div>
+    <div class="grp">智能</div>
+    <a href="#" class="on"><span class="ic">💬</span>对话</a>
+    <a href="#"><span class="ic">🧩</span>技能</a>
+    <a href="#"><span class="ic">🔌</span>MCP 连接</a>
+    <div class="grp">知识</div>
+    <a href="#"><span class="ic">📚</span>知识库</a>
+    <div class="grp">管理</div>
+    <a href="#"><span class="ic">👥</span>用户管理</a>
+  </nav>
+  <div class="main">
+    <div class="head"><span class="t">MCP 连接</span><span class="agent">知识库问答 · glm-5.3</span><span class="sp"></span><span class="kbd">⌘K</span></div>
+    <div class="bodyC">
+      <div class="listC">
+        <div class="search">⌕ 搜索…</div>
+        <div class="item"><span class="pill t">stdio</span><span class="nm">mysql-prod</span><span class="dot on"></span></div>
+        <div class="item"><span class="pill t">stdio</span><span class="nm">redis-cache</span><span class="dot on"></span></div>
+        <div class="item"><span class="pill t">HTTP</span><span class="nm">tavily-search</span><span class="dot on"></span></div>
+        <div class="item"><span class="pill t">stdio</span><span class="nm">time-server</span><span class="dot off"></span></div>
+        <div class="item sel"><span class="pill t">stdio</span><span class="nm">filesystem</span><span class="dot on"></span></div>
+        <button class="btn outline sm newbtn" style="width:100%;justify-content:center">＋ 新建连接</button>
+        <div class="foot">5 个连接 · 连接为 admin 托管的共享资源</div>
+      </div>
+      <div class="editC">
+        <div class="edit-scroll">
+          <div class="e-head"><span class="nm">filesystem</span><span class="pill ok"><span class="dot"></span>已启用</span><span class="sp"></span><span style="font-size:13px;color:var(--subtle)">所有用户对话中可用</span></div>
+          <div class="sect">
+            <h3>基本信息</h3>
+            <div class="frow"><span class="lb">名称</span><div class="ct"><span class="in">filesystem</span></div><span class="note">进工具名前缀 mcp_filesystem_*</span></div>
+            <div class="frow"><span class="lb">描述</span><div class="ct"><span class="in zh">部署机工作目录文件读写</span></div></div>
+          </div>
+          <div class="sect">
+            <h3>连接配置 · stdio</h3>
+            <div class="frow"><span class="lb">命令</span><div class="ct"><span class="in">npx -y @modelcontextprotocol/server-filesystem</span></div></div>
+            <div class="frow"><span class="lb">参数</span><div class="ct"><span class="in">/data/deploy/workspace</span></div></div>
+            <div class="frow"><span class="lb">环境变量<span class="sub">凭据脱敏展示</span></span><div class="ct"><span class="in" style="color:var(--subtle)">NODE_ENV=production · ••••••••</span></div></div>
+          </div>
+          <div class="sect">
+            <h3>运行</h3>
+            <div class="frow"><span class="lb">超时</span><div class="ct"><span class="in" style="max-width:120px">30</span><span class="note">秒（1–600）</span></div></div>
+            <div class="frow"><span class="lb">启用<span class="sub">停用后 agent 不再加载其工具</span></span><div class="ct"><span class="switch"><i></i></span></div></div>
+          </div>
         </div>
+        <div class="savebar"><span class="dirty">有未保存更改</span><span class="sp"></span><button class="btn danger-o sm">删除连接…</button><button class="btn outline">放弃更改</button><button class="btn primary">保存</button></div>
       </div>
     </div>
   </div>
-  <div>
-    <div class="tag">② 应用内 · 顶栏状态条（会话/身份/退出，等宽）</div>
-    <div class="app">
-      <div class="status">
-        <span class="st">● <b>online</b> v0.1.0</span>
-        <span class="st">mode <b>agent_with_kb</b></span>
-        <span class="st">kb <b>samples</b></span>
-        <div class="me"><span class="pill">admin@ragbase</span><button class="out">[退出]</button></div>
+</div></div>
+
+<div class="divider">同一骨架 · <b>技能</b>页（正文编辑器常驻主区，无弹窗）</div>
+
+<!-- ═══ 屏 2 · 技能：列表 + 常驻编辑器 ═══ -->
+<div class="screen"><div class="shell">
+  <nav class="nav">
+    <div class="brand"><span class="mark">r</span>ragbase</div>
+    <div class="grp">智能</div>
+    <a href="#"><span class="ic">💬</span>对话</a>
+    <a href="#" class="on"><span class="ic">🧩</span>技能</a>
+    <a href="#"><span class="ic">🔌</span>MCP 连接</a>
+    <div class="grp">知识</div>
+    <a href="#"><span class="ic">📚</span>知识库</a>
+    <div class="grp">管理</div>
+    <a href="#"><span class="ic">👥</span>用户管理</a>
+  </nav>
+  <div class="main">
+    <div class="head"><span class="t">技能</span><span class="agent">知识库问答 · glm-5.3</span><span class="sp"></span><span class="kbd">⌘K</span></div>
+    <div class="bodyC">
+      <div class="listC">
+        <div class="search">⌕ 搜索…</div>
+        <div class="item sel"><span class="nm">部署排障手册</span><span class="dot on"></span></div>
+        <div class="item"><span class="nm">周报生成</span><span class="dot on"></span></div>
+        <div class="item"><span class="nm">SQL 审查</span><span class="dot off"></span></div>
+        <div class="item"><span class="nm">会议纪要整理</span><span class="dot on"></span></div>
+        <button class="btn outline sm newbtn" style="width:100%;justify-content:center">＋ 新建技能</button>
+        <div class="foot">3 / 4 启用 · agent 清单随启停即时更新</div>
       </div>
-      <div class="work">— 会话工作区 —</div>
+      <div class="editC">
+        <div class="edit-scroll">
+          <div class="e-head"><span class="nm">部署排障手册</span><span class="switch"><i></i></span><span style="font-size:13px;color:var(--subtle)">已启用 · agent 按需加载全文</span><span class="sp"></span><span class="pill ok" style="font-size:12px">出现在 agent 技能清单</span></div>
+          <div class="sect">
+            <h3>元信息</h3>
+            <div class="frow"><span class="lb">名称</span><div class="ct"><span class="in zh">部署排障手册</span></div></div>
+            <div class="frow"><span class="lb">描述<span class="sub">清单里的一句话介绍</span></span><div class="ct"><span class="in zh">部署失败时的标准排查顺序与修复动作</span></div></div>
+          </div>
+          <div class="sect" style="flex:1;display:flex;flex-direction:column;padding-bottom:12px">
+            <h3>正文（markdown）</h3>
+            <div style="border:1px solid var(--input);border-radius:8px;background:var(--bg);margin-top:8px;padding:10px 12px;font-family:var(--mono);font-size:13px;line-height:1.7;color:var(--fg);white-space:pre-wrap;flex:1">## 排查顺序
+1. 服务端口与进程状态
+2. 依赖服务连通性（DB / Redis）
+3. 配置差异（config.yaml diff）
+4. 日志错误聚合（近 10 分钟）
+
+## 修复动作
+- 端口占用 → 换端口并重启
+- DB 不通 → 检查连接串与白名单
+- 配置漂移 → 回滚并 diff 记录
+- 磁盘写满 → 清理日志与临时产物▏</div>
+            <div style="font-size:12px;color:var(--subtle);text-align:right;margin-top:6px">8,214 / 32,000 字符</div>
+          </div>
+        </div>
+        <div class="savebar"><span class="dirty">有未保存更改</span><span class="sp"></span><button class="btn danger-o sm">删除技能…</button><button class="btn outline">放弃更改</button><button class="btn primary">保存</button></div>
+      </div>
     </div>
   </div>
+</div></div>
+
 </body>
 </html>

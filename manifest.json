@@ -1,0 +1,75 @@
+{
+  "candidates": [
+    {
+      "concept": "触发器完全照抄 composer 现成的 [data-composer-model] 下拉语法：h32 幽灵文字钮（图标+档名+chevron，muted 色，hover muted 底），紧跟附件钮在底行左端；最原生、零新样式词汇",
+      "id": "a",
+      "kind": "html",
+      "name": "模型按钮同款",
+      "palette": [
+        "#f6f3ec",
+        "#fffdf8",
+        "#1f1c17",
+        "#2d4f86",
+        "#e6ebf3",
+        "#d6cebf"
+      ],
+      "source": "docs/superpowers/prototypes/tool-permission-mode/explore/a.html",
+      "traits": [
+        "附件钮右侧",
+        "复用既有语法槽",
+        "幽灵文字钮"
+      ],
+      "typography": "系统栈（实现时 Geist/中文回退）"
+    },
+    {
+      "concept": "同一位置（附件钮右侧），触发器带选中态常显：软强调底 + 藏青字的胶囊，换档即换色（查看=中性、询问=琥珀、同意=藏青）；不开菜单也能看出当前档",
+      "id": "b",
+      "kind": "html",
+      "name": "软强调胶囊",
+      "palette": [
+        "#f6f3ec",
+        "#fffdf8",
+        "#1f1c17",
+        "#2d4f86",
+        "#e6ebf3",
+        "#d6cebf"
+      ],
+      "source": "docs/superpowers/prototypes/tool-permission-mode/explore/b.html",
+      "traits": [
+        "附件钮右侧",
+        "选中态常显",
+        "档位即颜色"
+      ],
+      "typography": "系统栈（实现时 Geist/中文回退）"
+    },
+    {
+      "concept": "最省空间：附件钮右侧一枚同款 28px 图标钮，左下 6px 角标标示当前档色；文案只在菜单里，行内几乎不占宽",
+      "id": "c",
+      "kind": "html",
+      "name": "图标+角标",
+      "palette": [
+        "#f6f3ec",
+        "#fffdf8",
+        "#1f1c17",
+        "#2d4f86",
+        "#e6ebf3",
+        "#d6cebf"
+      ],
+      "source": "docs/superpowers/prototypes/tool-permission-mode/explore/c.html",
+      "traits": [
+        "附件钮右侧",
+        "图标钮+左下角标",
+        "窄屏友好"
+      ],
+      "typography": "系统栈（实现时 Geist/中文回退）"
+    }
+  ],
+  "lang": "zh",
+  "nativeViewport": {
+    "height": 780,
+    "width": 900
+  },
+  "project": "ragbase · 工具权限下拉 · 真实 composer 内添加（附件钮右侧）",
+  "round": "2026-12-17 · 真实 composer 添加式 · 位置已校准",
+  "schemaVersion": 1
+}

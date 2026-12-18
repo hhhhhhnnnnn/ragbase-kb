@@ -11,14 +11,13 @@
  * manifests.py AGENTS — keep the two in sync.
  */
 import { useId, useState, type FormEvent } from 'react'
-import { Bot, KeyRound, Search, Wrench } from 'lucide-react'
+import { Bot, KeyRound, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { login, verifyAndStoreToken } from '@/lib/auth'
 
 const CAPABILITIES = [
-  { icon: Search, title: '知识库问答', text: '检索知识库后回答，回答附带引用来源' },
-  { icon: Wrench, title: '知识库+智能体', text: '知识库检索与工具调用结合' },
+  { icon: Search, title: '知识库问答', text: '检索你名下的全部知识库（绑定库则只检索该库），回答附带引用来源' },
   { icon: Bot, title: '通用智能体', text: '不绑知识库，纯工具智能体' },
 ] as const
 

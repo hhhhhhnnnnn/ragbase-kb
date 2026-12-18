@@ -160,3 +160,39 @@ def test_stamp_failure_warns_but_starts(tmp_path, monkeypatch):
     monkeypatch.setattr(base, "_alembic_command", broken_command)
     init_db()  # 不应抛
     assert TABLES <= _table_names(_db_path())
+
+
+def test_agent_definitions_migration(tmp_path, monkeypatch):
+    # P4（p4-agents 计划 Task 1）：agent_definitions 表 + conversation.agent_id 列——up/down 可逆
+    monkeypatch.setenv("RAGBASE_ROOT", str(tmp_path))
+    get_settings.cache_clear()
+    from alembic import command
+
+    command.upgrade(_alembic_config(), "head")
+    db = _db_path()
+    engine = sa.create_engine(f"sqlite:///{db.as_posix()}")
+    insp = sa.inspect(engine)
+    names = set(insp.get_table_names())
+    assert "agent_definitions" in names, "升级后应有 agent_definitions 表"
+    cols = {c["name"]: c for c in insp.get_columns("agent_definitions")}
+    conv_cols = {c["name"] for c in insp.get_columns("conversation")}
+    engine.dispose()
+    assert {"id", "user_id", "name", "description", "system_prompt", "mode", "kb_id",
+            "skill_ids", "mcp_ids", "enabled", "create_time", "update_time"} <= set(cols)
+    assert "agent_id" in conv_cols
+
+    command.downgrade(_alembic_config(), "-1")
+    engine = sa.create_engine(f"sqlite:///{db.as_posix()}")
+    insp = sa.inspect(engine)
+    names = set(insp.get_table_names())
+    conv_cols = {c["name"] for c in insp.get_columns("conversation")}
+    engine.dispose()
+    assert "agent_definitions" not in names
+    assert "agent_id" not in conv_cols
+
+    command.upgrade(_alembic_config(), "head")  # 再升回来：down/up 可逆闭环
+    engine = sa.create_engine(f"sqlite:///{db.as_posix()}")
+    insp = sa.inspect(engine)
+    assert "agent_definitions" in set(insp.get_table_names())
+    assert "agent_id" in {c["name"] for c in insp.get_columns("conversation")}
+    engine.dispose()

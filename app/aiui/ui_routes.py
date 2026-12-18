@@ -23,7 +23,7 @@ from app.aiui.session_map import DEV_PRINCIPAL, drop_for_conversation
 from app.api.auth import LoginIn
 from app.core.config import get_settings
 from app.db.base import get_session
-from app.db.models import AiuiSessionMap, KB, Message
+from app.db.models import AgentDefinition, AiuiSessionMap, KB, Message
 from app.security import Principal, get_current_user
 from app.services import conversation_service as convs
 
@@ -179,12 +179,21 @@ def list_sessions(
         select(AiuiSessionMap.conversation_id, AiuiSessionMap.uuid)).all())
     # P1（async-ingest plan Task 3）：行补绑定字段——KB 名一次取全，避免 N+1
     kb_names = dict(session.execute(select(KB.id, KB.name)).all())
+    # P4：会话绑定的智能体身份一次取全（悬空 id 不在 map → agent_missing 渲染）
+    agent_ids = {c.agent_id for c in conv_list if c.agent_id}
+    defs = ({d.id: d for d in session.scalars(
+        select(AgentDefinition).where(AgentDefinition.id.in_(agent_ids))).all()}
+        if agent_ids else {})
     out = []
     for c in conv_list:
         row = _session_row(c, last_map.get(c.id))
         row["id"] = uuid_by_cid.get(c.id) or row["id"]
         row["kb_id"] = c.kb_id
         row["kb_name"] = kb_names.get(c.kb_id) if c.kb_id is not None else None
+        d = defs.get(c.agent_id) if c.agent_id is not None else None
+        row["agent_id"] = c.agent_id
+        row["agent_name"] = d.name if d is not None else None
+        row["agent_missing"] = c.agent_id is not None and (d is None or not d.enabled)
         out.append(row)
     return {"sessions": out}
 

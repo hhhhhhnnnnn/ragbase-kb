@@ -1,72 +1,242 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>B · 分屏门户</title>
+<title>方向 B · 卡片画廊 + Modal 编辑（graphite / 飘逸版）</title>
 <style>
-  :root{--bg:#0e0f13;--panel:#16171d;--panel2:#101118;--bd:#262836;--txt:#e8e9f0;--dim:#9aa0b5;--acc:#7c83ff;--ok:#4a8f6d}
-  *{margin:0;box-sizing:border-box;font-family:"Segoe UI",system-ui,sans-serif}
-  body{background:#0a0b0e;color:var(--txt);padding:32px;display:grid;gap:48px}
-  .tag{font-size:12px;color:var(--dim);letter-spacing:.1em}
-  /* ── 登录态：40/60 分屏 ── */
-  .screen{height:520px;border:1px solid var(--bd);border-radius:12px;display:flex;overflow:hidden}
-  .left{width:40%;background:linear-gradient(160deg,#12131a,#0c0d12);border-right:1px solid var(--bd);padding:36px;display:flex;flex-direction:column;justify-content:space-between}
-  .logo{width:44px;height:44px;border-radius:12px;background:var(--acc);color:#fff;display:grid;place-items:center;font-weight:700;font-size:20px}
-  .left h1{font-size:22px;line-height:1.35;font-weight:600}
-  .left h1 em{color:var(--acc);font-style:normal}
-  .meta{font-size:11px;color:var(--dim);display:grid;gap:6px}
-  .meta i{font-style:normal;color:var(--ok)}
-  .right{flex:1;display:grid;place-items:center;background:var(--bg)}
-  .form{width:320px;display:grid;gap:16px}
-  .form h2{font-size:17px}
-  .form p{font-size:12px;color:var(--dim);margin-top:-10px}
-  label{font-size:11px;color:var(--dim);display:block;margin-bottom:6px}
-  input{width:100%;background:var(--panel2);border:1px solid var(--bd);border-radius:8px;height:40px;padding:0 12px;color:var(--txt);font-size:13px;outline:none}
-  input:focus{border-color:var(--acc)}
-  .btn{background:var(--acc);border:none;border-radius:8px;height:40px;color:#0e0f13;font-weight:600;cursor:pointer}
-  /* ── 应用内顶栏（独立条）── */
-  .app{height:220px;border:1px solid var(--bd);border-radius:12px;background:var(--bg);display:flex;flex-direction:column;overflow:hidden}
-  .bar{height:44px;background:var(--panel2);border-bottom:1px solid var(--bd);display:flex;align-items:center;padding:0 20px;gap:14px}
-  .mark{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px}
-  .mm{width:22px;height:22px;border-radius:6px;background:var(--acc);color:#fff;display:grid;place-items:center;font-size:12px}
-  .crumb{color:var(--dim);font-size:12px} .crumb b{color:var(--txt)}
-  .who{margin-left:auto;display:flex;align-items:center;gap:12px;font-size:12px}
-  .avatar{width:24px;height:24px;border-radius:50%;background:var(--panel);border:1px solid var(--bd);display:grid;place-items:center;font-size:11px;color:var(--acc)}
-  .sep{width:1px;height:18px;background:var(--bd)}
-  .out{color:var(--dim);background:none;border:none;cursor:pointer;font-size:12px}
-  .work{flex:1;display:grid;place-items:center;color:#3a3d4d;font-size:13px}
+:root{
+  /* Pro palette + graphite accent（ PraisonAIUI neutral preset 原生 accent） */
+  --bg:#ffffff; --fg:#18181b; --sidebar:#f7f7f8; --muted:#f4f4f5;
+  --border:#e4e4e7; --input:#d4d4d8; --subtle:#66666e; --muted-fg:#52525b;
+  --accent:#18181b; --accent-soft:rgba(24,24,27,.06); --link:#3f3f46;
+  --success:#15803d; --success-soft:#ecfdf3; --danger:#dc2626; --danger-soft:#fff5f5;
+  --card-line:rgba(24,24,27,.055);
+  --shadow-card:0 1px 2px rgba(24,24,27,.04),0 6px 20px rgba(24,24,27,.06);
+  --shadow-lift:0 2px 4px rgba(24,24,27,.05),0 12px 32px rgba(24,24,27,.10);
+  --shadow-overlay:0 8px 16px rgba(24,24,27,.10),0 24px 48px rgba(24,24,27,.18);
+  --sans:"Geist",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:"Geist Mono",ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#ebebee;font-family:var(--sans);color:var(--fg);font-size:15px;line-height:1.6;padding:24px;display:flex;flex-direction:column;gap:28px;align-items:center}
+.screen{width:1440px;height:880px;background:var(--bg);border-radius:12px;border:1px solid var(--border);overflow:hidden;display:flex;box-shadow:var(--shadow-md);position:relative}
+.divider{width:1440px;text-align:center;font-size:13px;color:var(--subtle);margin-top:-12px}
+.divider b{color:var(--fg);font-weight:600}
+.shell{display:flex;width:100%;height:100%}
+.nav{width:256px;background:var(--sidebar);border-right:1px solid var(--border);display:flex;flex-direction:column;padding:12px 8px;gap:2px;flex-shrink:0}
+.brand{display:flex;align-items:center;gap:8px;padding:8px 10px 16px;font-weight:600;font-size:15px;letter-spacing:-.01em}
+.brand .mark{width:24px;height:24px;border-radius:7px;background:var(--accent);color:#fff;font-size:13px;font-weight:600;display:grid;place-items:center}
+.nav .grp{font-size:13px;font-weight:600;color:var(--subtle);padding:12px 10px 4px}
+.nav a{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:8px;font-size:14px;color:var(--muted-fg);text-decoration:none}
+.nav a .ic{width:16px;text-align:center;font-size:13px;opacity:.75}
+.nav a:hover{background:var(--muted)}
+.nav a.on{background:var(--accent-soft);color:var(--fg);font-weight:500}
+.main{flex:1;display:flex;flex-direction:column;min-width:0}
+.head{height:48px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;padding:0 16px;flex-shrink:0}
+.head .t{font-weight:600;font-size:15px;letter-spacing:-.01em}
+.head .agent{font-size:13px;color:var(--subtle)}
+.head .sp{flex:1}
+.kbd{font-size:12px;color:var(--subtle);border:1px solid var(--border);border-radius:6px;padding:2px 7px;background:var(--muted)}
+.btn{height:32px;border-radius:8px;font-size:14px;font-family:inherit;display:inline-flex;align-items:center;gap:6px;padding:0 12px;cursor:default;border:1px solid transparent}
+.btn.primary{background:var(--accent);color:#fff;font-weight:500}
+.btn.outline{border-color:var(--input);background:transparent;color:var(--fg)}
+.btn.sm{height:28px;font-size:13px;padding:0 10px}
+.btn.danger-o{border-color:var(--input);color:var(--danger)}
+.search{height:32px;border:1px solid var(--input);border-radius:8px;font-size:14px;color:var(--subtle);display:flex;align-items:center;gap:6px;padding:0 10px;width:240px}
+.seg{display:flex;border:1px solid var(--input);border-radius:8px;overflow:hidden}
+.seg span{font-size:13px;padding:0 12px;height:30px;display:flex;align-items:center;color:var(--muted-fg)}
+.seg span.on{background:var(--accent-soft);color:var(--fg);font-weight:500}
+.pill{display:inline-flex;align-items:center;gap:5px;font-size:12px;border-radius:999px;padding:2px 9px;font-weight:500}
+.pill .dot{width:6px;height:6px;border-radius:999px}
+.pill.ok{background:var(--success-soft);color:var(--success)}.pill.ok .dot{background:var(--success)}
+.pill.off{background:var(--muted);color:var(--subtle)}.pill.off .dot{background:var(--input)}
+.pill.t{background:var(--muted);color:var(--muted-fg);font-family:var(--mono);font-weight:500}
+.switch{width:32px;height:18px;border-radius:999px;background:var(--accent);position:relative;flex-shrink:0}
+.switch i{position:absolute;top:2px;right:2px;width:14px;height:14px;border-radius:999px;background:#fff}
+.switch.off{background:var(--input)}.switch.off i{left:2px;right:auto}
+.mono{font-family:var(--mono);font-size:13px}
+
+/* 方向 B 骨架：内容区大标题 + 卡片画廊（更轻的卡、更大的留白） */
+.bodyB{flex:1;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.pagebar{display:flex;align-items:flex-end;gap:16px;padding:22px 28px 16px}
+.pagebar h1{font-size:20px;font-weight:600;letter-spacing:-.01em;line-height:1.3}
+.pagebar .sub{font-size:13px;color:var(--subtle);padding-bottom:3px}
+.pagebar .sp{flex:1}
+.filterbar{display:flex;align-items:center;gap:10px;padding:0 28px 14px}
+.grid{padding:6px 28px 24px;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:20px;align-content:start}
+.card{background:var(--bg);border:1px solid var(--card-line);border-radius:16px;padding:18px;box-shadow:var(--shadow-card);display:flex;flex-direction:column;gap:12px}
+.card.lift{transform:translateY(-3px);box-shadow:var(--shadow-lift)}
+.card-head{display:flex;align-items:center;gap:12px}
+.tile{width:36px;height:36px;border-radius:10px;background:var(--accent-soft);color:var(--fg);display:grid;place-items:center;font-size:14px;font-weight:600;flex-shrink:0}
+.tile.g{background:var(--muted);color:var(--subtle)}
+.card-head .nm{font-weight:600;font-size:15px;letter-spacing:-.01em;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card .desc{font-size:13px;color:var(--muted-fg);line-height:1.6;height:3.2em;overflow:hidden;margin-top:-2px}
+.card-meta{display:flex;align-items:center;gap:8px;padding-top:12px;margin-top:2px;border-top:1px solid var(--border)}
+.card-meta .sp{flex:1}
+.card-meta .m{font-size:12px;color:var(--subtle)}
+.card.off{background:var(--muted)}
+.card.off .nm,.card.off .desc{color:var(--subtle)}
+.card.add{border:1px dashed var(--input);box-shadow:none;display:grid;place-items:center;min-height:150px;color:var(--subtle);font-size:14px;background:transparent}
+
+/* Modal 编辑态（方向 B 的标志性状态；graphite 主按钮） */
+.scrim{position:absolute;inset:0;background:rgba(24,24,27,.32);display:flex;align-items:center;justify-content:center;z-index:10}
+.dialog{width:720px;max-height:640px;background:var(--bg);border-radius:16px;box-shadow:var(--shadow-overlay);display:flex;flex-direction:column;border:1px solid var(--border)}
+.dlg-head{padding:16px 20px;border-bottom:1px solid var(--border);display:flex;align-items:center}
+.dlg-head .t{font-weight:600;font-size:15px}
+.dlg-head .x{margin-left:auto;color:var(--subtle);font-size:15px}
+.dlg-body{padding:18px 20px;display:flex;flex-direction:column;gap:14px;overflow:hidden}
+.fld label{display:block;font-size:13px;font-weight:500;margin-bottom:6px}
+.fld .in{height:32px;border:1px solid var(--input);border-radius:8px;font-size:14px;padding:0 10px;display:flex;align-items:center;color:var(--fg)}
+.fld .ta{border:1px solid var(--input);border-radius:8px;font-family:var(--mono);font-size:13px;line-height:1.7;padding:12px 14px;color:var(--fg);white-space:pre-wrap;height:164px;overflow:hidden;background:var(--bg)}
+.fld .hint{font-size:12px;color:var(--subtle);margin-top:4px;text-align:right}
+.dlg-foot{padding:14px 20px;border-top:1px solid var(--border);display:flex;align-items:center;gap:8px}
+.dlg-foot .sp{flex:1}
+.row2{display:flex;gap:14px}.row2 .fld{flex:1}
 </style>
 </head>
 <body>
-  <div>
-    <div class="tag">① 登录态 · 左品牌区 / 右表单区（非对称门户）</div>
-    <div class="screen">
-      <div class="left">
-        <div class="logo">r</div>
-        <h1>把本地文档<br>变成<em>可对话的知识</em></h1>
-        <div class="meta"><span><i>●</i> 后端在线 · v0.1.0</span><span>RAG / Agent / MCP · 单进程工程台</span></div>
+
+<!-- ═══ 屏 1 · MCP 连接：卡片画廊（graphite / 飘逸） ═══ -->
+<div class="screen"><div class="shell">
+  <nav class="nav">
+    <div class="brand"><span class="mark">r</span>ragbase</div>
+    <div class="grp">智能</div>
+    <a href="#" class="on"><span class="ic">💬</span>对话</a>
+    <a href="#"><span class="ic">🧩</span>技能</a>
+    <a href="#"><span class="ic">🔌</span>MCP 连接</a>
+    <div class="grp">知识</div>
+    <a href="#"><span class="ic">📚</span>知识库</a>
+    <div class="grp">管理</div>
+    <a href="#"><span class="ic">👥</span>用户管理</a>
+  </nav>
+  <div class="main">
+    <div class="head"><span class="t">MCP 连接</span><span class="agent">知识库问答 · glm-5.3</span><span class="sp"></span><span class="kbd">⌘K</span></div>
+    <div class="bodyB">
+      <div class="pagebar">
+        <h1>MCP 连接</h1>
+        <span class="sub">admin 托管的共享资源 · 所有用户对话可用</span>
+        <span class="sp"></span>
+        <button class="btn primary">＋ 新建连接</button>
       </div>
-      <div class="right">
-        <div class="form">
-          <h2>欢迎回来</h2>
-          <p>使用管理员分配的账号登录</p>
-          <div><label>用户名</label><input value="admin"></div>
-          <div><label>密码</label><input type="password" value="········"></div>
-          <button class="btn">进入工程台</button>
+      <div class="filterbar">
+        <div class="search">⌕ 搜索连接…</div>
+        <div class="seg"><span class="on">全部</span><span>已启用</span><span>已停用</span></div>
+        <span style="font-size:13px;color:var(--subtle);margin-left:auto">5 个连接 · 4 个已启用</span>
+      </div>
+      <div class="grid">
+        <div class="card lift">
+          <div class="card-head"><span class="tile">MY</span><span class="nm">mysql-prod</span><span class="switch"><i></i></span></div>
+          <div class="desc">主库只读查询（订单、用户、库存），连接为 admin 托管共享。</div>
+          <div class="card-meta"><span class="pill t">stdio</span><span class="m mono">30s</span><span class="sp"></span><span class="pill ok"><span class="dot"></span>已启用</span></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><span class="tile">RD</span><span class="nm">redis-cache</span><span class="switch"><i></i></span></div>
+          <div class="desc">缓存键值巡检与清理，部署机 Redis 实例。</div>
+          <div class="card-meta"><span class="pill t">stdio</span><span class="m mono">30s</span><span class="sp"></span><span class="pill ok"><span class="dot"></span>已启用</span></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><span class="tile">TV</span><span class="nm">tavily-search</span><span class="switch"><i></i></span></div>
+          <div class="desc">联网搜索（Tavily），HTTP 直连，无需本地进程。</div>
+          <div class="card-meta"><span class="pill t">HTTP</span><span class="m mono">60s</span><span class="sp"></span><span class="pill ok"><span class="dot"></span>已启用</span></div>
+        </div>
+        <div class="card off">
+          <div class="card-head"><span class="tile g">TS</span><span class="nm">time-server</span><span class="switch off"><i></i></span></div>
+          <div class="desc">时间与时区查询。</div>
+          <div class="card-meta"><span class="pill t">stdio</span><span class="m mono">15s</span><span class="sp"></span><span class="pill off"><span class="dot"></span>已停用</span></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><span class="tile">FS</span><span class="nm">filesystem</span><span class="switch"><i></i></span></div>
+          <div class="desc">部署机工作目录文件读写。</div>
+          <div class="card-meta"><span class="pill t">stdio</span><span class="m mono">30s</span><span class="sp"></span><span class="pill ok"><span class="dot"></span>已启用</span></div>
+        </div>
+        <div class="card add">＋ 新建连接</div>
+      </div>
+    </div>
+  </div>
+</div></div>
+
+<div class="divider">同一骨架 · <b>技能</b>页（Modal 编辑为方向 B 的标志性状态）</div>
+
+<!-- ═══ 屏 2 · 技能：卡片画廊 + 新建 Modal ═══ -->
+<div class="screen"><div class="shell">
+  <nav class="nav">
+    <div class="brand"><span class="mark">r</span>ragbase</div>
+    <div class="grp">智能</div>
+    <a href="#"><span class="ic">💬</span>对话</a>
+    <a href="#" class="on"><span class="ic">🧩</span>技能</a>
+    <a href="#"><span class="ic">🔌</span>MCP 连接</a>
+    <div class="grp">知识</div>
+    <a href="#"><span class="ic">📚</span>知识库</a>
+    <div class="grp">管理</div>
+    <a href="#"><span class="ic">👥</span>用户管理</a>
+  </nav>
+  <div class="main">
+    <div class="head"><span class="t">技能</span><span class="agent">知识库问答 · glm-5.3</span><span class="sp"></span><span class="kbd">⌘K</span></div>
+    <div class="bodyB">
+      <div class="pagebar">
+        <h1>技能</h1>
+        <span class="sub">教 agent 掌握一类任务的做法 · 对话中按需加载</span>
+        <span class="sp"></span>
+        <button class="btn primary">＋ 新建技能</button>
+      </div>
+      <div class="filterbar">
+        <div class="search">⌕ 搜索技能…</div>
+        <div class="seg"><span class="on">全部</span><span>已启用</span><span>已停用</span></div>
+        <span style="font-size:13px;color:var(--subtle);margin-left:auto">4 个技能 · 3 个已启用</span>
+      </div>
+      <div class="grid">
+        <div class="card">
+          <div class="card-head"><span class="tile">部</span><span class="nm">部署排障手册</span><span class="switch"><i></i></span></div>
+          <div class="desc">部署失败时的标准排查顺序与修复动作：端口、依赖、配置、日志。</div>
+          <div class="card-meta"><span class="m mono">8.2K 字</span><span class="m">更新于今天 16:42</span><span class="sp"></span><span class="pill ok"><span class="dot"></span>已启用</span></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><span class="tile">周</span><span class="nm">周报生成</span><span class="switch"><i></i></span></div>
+          <div class="desc">按「本周进展 / 数据 / 下周计划」三段输出，语气克制。</div>
+          <div class="card-meta"><span class="m mono">2.1K 字</span><span class="m">更新于周四</span><span class="sp"></span><span class="pill ok"><span class="dot"></span>已启用</span></div>
+        </div>
+        <div class="card off">
+          <div class="card-head"><span class="tile g">SQ</span><span class="nm">SQL 审查</span><span class="switch off"><i></i></span></div>
+          <div class="desc">慢查询定位与索引建议的检查清单。</div>
+          <div class="card-meta"><span class="m mono">3.4K 字</span><span class="m">更新于周三</span><span class="sp"></span><span class="pill off"><span class="dot"></span>已停用</span></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><span class="tile">会</span><span class="nm">会议纪要整理</span><span class="switch"><i></i></span></div>
+          <div class="desc">从录音转写提取决议、行动项与负责人。</div>
+          <div class="card-meta"><span class="m mono">1.6K 字</span><span class="m">更新于周一</span><span class="sp"></span><span class="pill ok"><span class="dot"></span>已启用</span></div>
+        </div>
+        <div class="card add">＋ 新建技能</div>
+      </div>
+    </div>
+  </div>
+  <!-- 编辑 Modal：方向 B 的编辑形态 -->
+  <div class="scrim">
+    <div class="dialog">
+      <div class="dlg-head"><span class="t">新建技能</span><span class="x">✕</span></div>
+      <div class="dlg-body">
+        <div class="row2">
+          <div class="fld"><label>名称</label><div class="in">部署排障手册</div></div>
+          <div class="fld"><label>启用</label><div class="in" style="gap:8px"><span class="switch"><i></i></span><span style="font-size:13px;color:var(--muted-fg)">启用后 agent 对话可按需加载</span></div></div>
+        </div>
+        <div class="fld"><label>描述（出现在 agent 的技能清单里，一句话）</label><div class="in">部署失败时的标准排查顺序与修复动作</div></div>
+        <div class="fld"><label>正文（markdown）</label>
+          <div class="ta">## 排查顺序
+1. 服务端口与进程状态
+2. 依赖服务连通性（DB / Redis）
+3. 配置差异（config.yaml diff）
+4. 日志错误聚合（近 10 分钟）
+
+## 修复动作
+- 端口占用 → 换端口并重启
+- DB 不通 → 检查连接串与白名单
+- 配置漂移 → 回滚并 diff 记录</div>
+          <div class="hint">1,204 / 32,000 字符</div>
         </div>
       </div>
+      <div class="dlg-foot"><span style="font-size:13px;color:var(--subtle)">保存后即刻生效：agent 清单已启用技能即更新</span><span class="sp"></span><button class="btn outline">取消</button><button class="btn primary">保存</button></div>
     </div>
   </div>
-  <div>
-    <div class="tag">② 应用内 · 顶栏（品牌锚 + 头像身份 + 退出）</div>
-    <div class="app">
-      <div class="bar">
-        <div class="mark"><div class="mm">r</div>ragbase</div>
-        <div class="crumb">/ 对话 / <b>samples</b></div>
-        <div class="who"><span style="color:var(--ok);font-size:11px">● 在线</span><div class="avatar">A</div><span>admin</span><div class="sep"></div><button class="out">退出</button></div>
-      </div>
-      <div class="work">— 会话工作区 —</div>
-    </div>
-  </div>
+</div></div>
+
 </body>
 </html>

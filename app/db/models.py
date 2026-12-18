@@ -73,6 +73,9 @@ class Conversation(Base):
     # 工具权限三档模式（tool-permission-mode 计划）：'ask'(默认=现状审批) | 'allow'(名单直接执行) | 'view'(不装配任何工具)；
     # 模式真源在本列——请求显式携带 tool_mode 时更新（chat()），未携带沿用现值
     tool_mode: Mapped[str] = mapped_column(String(16), default="ask", server_default="ask")
+    # P4：绑定的自定义智能体（agent_definitions.id，无 FK）；null = 通用对话。
+    # 新建会话时由网关写一次（不随请求漂移）；悬空/停用回落通用对话。
+    agent_id: Mapped[int | None] = mapped_column(nullable=True)
     create_time: Mapped[datetime] = mapped_column(DateTime, default=func.now())
 
 
@@ -139,6 +142,34 @@ class Skill(Base):
     name: Mapped[str] = mapped_column(String(64))
     description: Mapped[str] = mapped_column(String(200), default="")
     content: Mapped[str] = mapped_column(Text, default="")
+    enabled: Mapped[bool] = mapped_column(default=True)
+    create_time: Mapped[datetime] = mapped_column(DateTime, default=func.now())
+    update_time: Mapped[datetime] = mapped_column(DateTime, default=func.now(), onupdate=func.now())
+
+
+class AgentDefinition(Base):
+    """P4 自定义智能体：把知识库（素材）/MCP 连接（工具）/技能（方法论）组合成
+    用户可定义的角色——persona 提示词 + 模式 + 绑库 + 技能勾选 + MCP 连接勾选。
+
+    user_id 无 FK（项目统一模式）：0 = admin 共享池；非 0 归属创建者，own 隔离由
+    API 层保证。名称进深链 URL 与网关参数（API 校验 `^[\w-]{1,64}$` 禁空格）；
+    (user_id, name) 复合唯一。kb_id/skill_ids/mcp_ids 是 def 作者视角的引用
+    （随 agent 分发，运行时按引用行现状解析）：悬空引用由既有自愈路径兜底
+    （load_skill miss 引导文本 / open_bundle 跳过）。mcp_ids 语义：null=全部连接
+    （未配置），[]=明确不挂任何 MCP。"""
+
+    __tablename__ = "agent_definitions"
+    __table_args__ = (UniqueConstraint("name", "user_id", name="uq_agent_name_user"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(default=0)  # 0 = 系统托管（admin 共享池）
+    name: Mapped[str] = mapped_column(String(64))
+    description: Mapped[str] = mapped_column(String(200), default="")
+    system_prompt: Mapped[str] = mapped_column(Text, default="")
+    mode: Mapped[str] = mapped_column(String(10), default="agent")  # 'rag' | 'agent'
+    kb_id: Mapped[int | None] = mapped_column(nullable=True)  # rag 模式新会话初始绑库；null=全库融合
+    skill_ids: Mapped[list] = mapped_column(JSON, default=list)  # 勾选的技能 id 列表（空=不注入）
+    mcp_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
     enabled: Mapped[bool] = mapped_column(default=True)
     create_time: Mapped[datetime] = mapped_column(DateTime, default=func.now())
     update_time: Mapped[datetime] = mapped_column(DateTime, default=func.now(), onupdate=func.now())

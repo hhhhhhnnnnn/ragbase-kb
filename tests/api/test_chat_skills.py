@@ -11,6 +11,7 @@ import uuid
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 import app.aiui.gateway as g
 from app.aiui.gateway import RunIn
@@ -135,3 +136,35 @@ def test_attach_skills_resume_always_tool_even_empty_pool(sk):
     tools2: list = []
     out2 = _attach_skills(sk["session"], DEV_PRINCIPAL, tools2, [{"role": "user", "content": "hi"}])
     assert tools2 == [] and len(out2) == 1, "新轮次无技能：不挂工具不注清单"
+
+
+def test_attach_skills_subset_param(sk):
+    """P4：skill_ids 勾选子集——own+enabled ∩ 勾选，勾选顺序保持；空勾选 = 不挂不注。"""
+    from app.api.chat import _attach_skills
+    from langchain_core.messages import HumanMessage, SystemMessage
+
+    from app.aiui.session_map import DEV_PRINCIPAL
+
+    sk["session"].add_all([
+        Skill(user_id=0, name="a-skill", description="甲", content="x"),
+        Skill(user_id=0, name="b-skill", description="乙", content="y"),
+    ])
+    sk["session"].commit()
+    a = sk["session"].scalar(select(Skill).where(Skill.name == "a-skill"))
+    b = sk["session"].scalar(select(Skill).where(Skill.name == "b-skill"))
+
+    base = [SystemMessage(content="人设帧"), HumanMessage(content="hi")]
+    tools: list = []
+    out = _attach_skills(sk["session"], DEV_PRINCIPAL, tools, list(base), skill_ids=[b.id, a.id])
+    assert any(getattr(t, "name", "") == "load_skill" for t in tools)
+    # 顺序契约：清单紧跟首个 SystemMessage（人设在前）
+    assert out[0].content == "人设帧" and "b-skill" in out[1].content and "a-skill" in out[1].content
+
+    tools2: list = []
+    out2 = _attach_skills(sk["session"], DEV_PRINCIPAL, tools2, list(base), skill_ids=[])
+    assert tools2 == [] and out2 == base, "空勾选：不挂工具不注清单"
+
+    tools3: list = []
+    out3 = _attach_skills(sk["session"], DEV_PRINCIPAL, tools3, list(base),
+                          skill_ids=[999999])  # 悬空勾选 → 交集空 → 一切不动
+    assert tools3 == [] and out3 == base, "悬空勾选：不挂工具不注清单（引用自愈兜底在 miss 引导）"

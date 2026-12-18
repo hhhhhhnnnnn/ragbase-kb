@@ -24,6 +24,20 @@ def test_create_duplicate_raises(session):
         _mk(session)
 
 
+def test_delete_kb_resets_agent_binding(session):
+    """P4（p4-agents 计划 Task 6）：删库联动——agent 的 kb_id 置 null（回落全库融合），
+    照会话先例（delete_kb_obj 内 Conversation.kb_id 置 None）。"""
+    from app.db.models import AgentDefinition
+
+    kb = _mk(session, "bindme")
+    d = AgentDefinition(user_id=0, name="绑库家", mode="rag", kb_id=kb.id)
+    session.add(d)
+    session.commit()
+    kbs.delete_kb_obj(session, session.get(KB, kb.id))
+    session.refresh(d)
+    assert d.kb_id is None
+
+
 def test_create_duplicate_race_maps_to_kb_exists_error(session, monkeypatch):
     # Review Focus #4 并发窗口：预查通过、提交撞 (name, user_id) 唯一约束 → 必须映射为
     # KbExistsError（API 层 409），而不是裸 IntegrityError（500）。monkeypatch commit 模拟撞约束。

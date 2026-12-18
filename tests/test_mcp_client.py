@@ -179,3 +179,39 @@ def test_in_memory_echo_tool_invokes(monkeypatch):
         assert tool.name == "mcp_demo_echo"
         assert tool.invoke({"text": "hi"}) == "echo: hi"
         bundle.close()
+
+
+# ── P4（p4-agents 计划 Task 5）：conn_ids 连接子集 ──────────────────────────
+
+def test_open_bundle_conn_ids_filter(session, monkeypatch):
+    """conn_ids：None=全量现状；set=仅勾选（悬空 id 自然不命中）；空集=零连接空 bundle。"""
+    from app.security import Principal  # noqa: F401  (session fixture 依赖链)
+
+    async def fake_open(st, ctx):
+        return _FakeSession([_tool("echo")])
+
+    monkeypatch.setattr(mcp_client, "_open_session", fake_open)
+    session.add_all([
+        _conn(id=1, server_name="one", transport="sse", url="http://1/sse"),
+        _conn(id=2, server_name="two", transport="sse", url="http://2/sse"),
+        _conn(id=3, server_name="three", transport="sse", url="http://3/sse"),
+    ])
+    session.commit()
+
+    def mk(ids):
+        return open_bundle(session, LoopRunner(),
+                           transport_factories={"sse": lambda url, headers: None},
+                           conn_ids=ids)
+
+    b1 = mk({1})
+    assert {t.name for t in b1.tools} == {"mcp_one_echo"}
+    b1.close()
+    b2 = mk(None)
+    assert {t.name for t in b2.tools} == {"mcp_one_echo", "mcp_two_echo", "mcp_three_echo"}
+    b2.close()
+    b3 = mk(set())
+    assert b3.tools == [] and b3.warnings == [], "空集 = 明确不挂任何 MCP"
+    b3.close()
+    b4 = mk({2, 999})
+    assert {t.name for t in b4.tools} == {"mcp_two_echo"}, "悬空 id 自然不命中"
+    b4.close()

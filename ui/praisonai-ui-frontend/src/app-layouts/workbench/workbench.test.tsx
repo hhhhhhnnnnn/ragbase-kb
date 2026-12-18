@@ -29,7 +29,7 @@ const SESSIONS: SessionsState = {
 const feed = <S,>(state: S) => ({ get: () => state, subscribe: () => () => {} })
 
 function sessionsFeed(state: SessionsState = SESSIONS): SessionsFeed {
-  return { ...feed(state), select() {}, create() {}, rename: async () => {}, remove: async () => {}, refresh: async () => {} }
+  return { ...feed(state), select() {}, create() {}, rename: async () => {}, remove: async () => {}, refresh: async () => {}, bindKb: async () => {} }
 }
 
 function chatFeed(state: Partial<ChatState> = {}): ChatFeed {
@@ -186,6 +186,39 @@ test('a session with a pending approval is marked Waiting in the chat list', () 
   provideLayoutData('sessions', sessionsFeed())
   provideLayoutData('approvals', approvalsFeed(['notes']))
   assert.match(render(props('chat')), /data-aiui-session="notes"[^>]*>.*?待审批/)
+})
+
+test('P1: the top bar shows the bound kb of the active chat as a pill; none when unbound', () => {
+  const bound: SessionsState = {
+    ...SESSIONS,
+    sessions: SESSIONS.sessions.map((s) => (s.id === 'sort' ? { ...s, kbName: '部署库' } : s)),
+  }
+  provideLayoutData('sessions', sessionsFeed(bound))
+  provideLayoutData('chat', chatFeed())
+  const out = render(props('chat'))
+  assert.match(out, /data-aiui-kb-pill=""/)
+  assert.match(out, /data-aiui-kb-pill=""[^>]*>部署库</)
+  // 未绑定 → 无 pill
+  resetLayoutsForTests()
+  provideLayoutData('sessions', sessionsFeed())
+  provideLayoutData('chat', chatFeed())
+  const fresh = render(props('chat'))
+  assert.match(fresh, /<h1/)
+  assert.doesNotMatch(fresh, /data-aiui-kb-pill/)
+})
+
+test('P1/P2 bind modal: radix Portal renders nothing on the server — contract locked via source assertions', () => {
+  // radix Dialog.Portal 在 SSR 不挂载内容（含 app-pages/Modal 同款）——内容契约
+  // 用源码静态断言锁定（同 workbench「outline button」测试模式）：
+  const src = readFileSync(path.join(process.cwd(), 'src/app-layouts/workbench/BindKbDialog.tsx'), 'utf8')
+  assert.match(src, /data-aiui-bind-kb=\{sessionId\}/, 'Modal 根带会话标识')
+  assert.match(src, /fetchJson<\{ kbs: KbOption\[] \}>\('\/api\/knowledge'\)/, '数据源是 GET /api/knowledge')
+  assert.match(src, /\.catch\(\(\) => \{ if \(live\) setKbs\(\[\]\) \}\)/, '加载失败降级为空列表，不白屏')
+  assert.match(src, /onBind\(value \? value : null\)/, '空选择 = 解除锁定（kb=null）')
+  assert.match(src, /\{value \? '锁定' : '解除锁定'\}/, '提交按钮文案随选择切换')
+  assert.match(src, /还没有可锁定的知识库/, '空库引导文案')
+  assert.match(src, /role="radiogroup" aria-label="选择知识库"/, '单选组可达性')
+  assert.match(src, /锁定后，知识库问答只检索此库；不锁定则检索你的全部知识库/, 'P2 锁定语义描述')
 })
 
 test('without the chat built-in: no New chat, no chat list, the page title; nothing crashes', () => {

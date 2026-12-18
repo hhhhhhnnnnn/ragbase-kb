@@ -58,6 +58,36 @@ def test_patch_bind_kb(s6):
     assert conv.kb_id == kb.id
 
 
+def test_sessions_rows_carry_agent_identity(s6):
+    """P4（p4-agents 计划 Task 6）：行带 agent_id/agent_name/agent_missing——
+    悬空/停用 → agent_missing=True（前端「原智能体已删除」灰字），未绑定全空。"""
+    from app.db.models import AgentDefinition
+
+    d = AgentDefinition(user_id=0, name="身份家", mode="agent")
+    gone = AgentDefinition(user_id=0, name="已删家", mode="agent")
+    off = AgentDefinition(user_id=0, name="停用家", mode="agent", enabled=False)
+    s6["session"].add_all([d, gone, off])
+    s6["session"].commit()
+    c_ok = _conv(s6["session"], "绑定的")
+    c_ok.agent_id = d.id
+    c_gone = _conv(s6["session"], "悬空的")
+    c_gone.agent_id = 99999
+    c_off = _conv(s6["session"], "停用的")
+    c_off.agent_id = off.id
+    _conv(s6["session"], "通用的")  # agent_id=None
+    s6["session"].commit()
+
+    rows = {r["title"]: r for r in s6["client"].get("/api/sessions").json()["sessions"]}
+    ok = rows["绑定的"]
+    assert ok["agent_id"] == d.id and ok["agent_name"] == "身份家" and ok["agent_missing"] is False
+    g = rows["悬空的"]
+    assert g["agent_id"] == 99999 and g["agent_name"] is None and g["agent_missing"] is True
+    o = rows["停用的"]
+    assert o["agent_name"] == "停用家" and o["agent_missing"] is True
+    p = rows["通用的"]
+    assert p["agent_id"] is None and p["agent_name"] is None and p["agent_missing"] is False
+
+
 def test_patch_unbind(s6):
     from app.db.models import KB
 

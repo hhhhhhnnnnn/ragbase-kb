@@ -57,6 +57,16 @@ async def lifespan(app_: FastAPI):
         conninfo = database_conninfo()
         if not conninfo:
             raise RuntimeError("database_url 为 postgresql 但 conninfo 派生失败（检查 URL）")
+        # P4 E2E 实测（p4-agents 账本 T9 Ruling）：uvicorn ≥0.56 在 win32 的 loop factory
+        # 硬编码 ProactorEventLoop，且循环创建早于 app 导入——main.py 顶部的 Selector
+        # 策略来不及生效，psycopg async 直接 InterfaceError（被 uvicorn 吞成 exit 3）。
+        # 正确启动方式 = scripts/serve.py（策略先于循环）；此处早失败并指路，不再静默。
+        loop = asyncio.get_running_loop()
+        if sys.platform == "win32" and "ProactorEventLoop" in type(loop).__name__:
+            raise RuntimeError(
+                "psycopg async 需要 Selector 事件循环：请用 scripts/serve.py 启动"
+                "（python -m uvicorn 在 Windows 上创建 Proactor 循环，早于本 app 的策略设置）"
+            )
         saver_ctx = AsyncPostgresSaver.from_conn_string(conninfo)
         saver = await saver_ctx.__aenter__()
         await saver.setup()
@@ -98,6 +108,9 @@ def create_app() -> FastAPI:
     app_.include_router(files_router, dependencies=_guard)
     app_.include_router(mcp_router, dependencies=_guard)
     app_.include_router(skills_router, dependencies=_guard)
+    from app.api.agents import agents_router
+
+    app_.include_router(agents_router, dependencies=_guard)  # P4：自定义智能体 /api/v1/agents
     app_.include_router(conversations_router, dependencies=_guard)
     app_.include_router(chat_router, dependencies=_guard)
     from app.api.runs import runs_router

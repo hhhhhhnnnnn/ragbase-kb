@@ -44,8 +44,11 @@ import {
   type KitSize,
 } from '@/app-layouts/kit'
 import { agentOf, chatPageOf, frameTitle, readCollapsed, SHORTCUTS, waitingSessionIds, writeCollapsed } from './model'
+import { BindKbDialog } from './BindKbDialog'
 import { useAgentModel } from './useAgentModel'
 import './workbench.css'
+
+const msg = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 type SidebarProps = Pick<LayoutProps, 'nav' | 'chrome'> & {
   size: KitSize
@@ -59,11 +62,14 @@ function SidebarBody({ nav, chrome, size, chatPage, onNavigate }: SidebarProps) 
   const approvals = useApprovals()
   const pending = approvals?.state.pending
   const waiting = useMemo(() => waitingSessionIds(pending ?? []), [pending])
+  // ragbase P1：侧栏会话行操作（重命名/删除/绑库）+ 绑库 Modal
+  const [bindFor, setBindFor] = useState<string | null>(null)
   const touch = size === 'touch'
   const openChat = () => {
     if (nav.activeId !== chatPage) nav.go(chatPage)
     onNavigate?.()
   }
+  const bindSession = bindFor && sessions ? sessions.state.sessions.find((s) => s.id === bindFor) ?? null : null
 
   return (
     <>
@@ -107,7 +113,34 @@ function SidebarBody({ nav, chrome, size, chatPage, onNavigate }: SidebarProps) 
         size={size}
         onOpen={openChat}
         className="min-h-0 flex-1"
+        onRename={sessions ? (id, title) => {
+          void sessions.feed.rename(id, title).then(
+            () => notify('已重命名', { type: 'success' }),
+            (e) => notify(msg(e), { type: 'error' }),
+          )
+        } : undefined}
+        onDelete={sessions ? (id) => {
+          void sessions.feed.remove(id).then(
+            () => notify('会话已删除', { type: 'success' }),
+            (e) => notify(msg(e), { type: 'error' }),
+          )
+        } : undefined}
+        onBindKb={sessions ? (id) => setBindFor(id) : undefined}
       />
+      {bindFor && bindSession && sessions && (
+        <BindKbDialog
+          sessionId={bindFor}
+          sessionTitle={bindSession.title}
+          current={bindSession.kbName ?? null}
+          onClose={() => setBindFor(null)}
+          onBind={(kb) => {
+            void sessions.feed.bindKb(bindFor, kb).then(
+              () => notify(kb ? `已锁定知识库「${kb}」` : '已解除锁定（检索全部知识库）', { type: 'success' }),
+              (e) => notify(msg(e), { type: 'error' }),
+            )
+          }}
+        />
+      )}
       <NavList items={nav.footer} go={nav.go} onNavigate={onNavigate} size={size} />
       <PluginSettingsRow chrome={chrome} size={size} onNavigate={onNavigate} className="shrink-0" />
       <div className="mt-auto flex shrink-0 items-center gap-1 border-t border-sidebar-border pt-2 pl-2">
@@ -133,13 +166,29 @@ function ChatMeta({ phone }: { phone: boolean }) {
   const sessions = useSessions()
   const agent = agentOf(chat?.state ?? null, sessions?.state ?? null)
   const model = useAgentModel(agent)
-  if (!agent) return null
+  // ragbase P1：当前会话绑定的知识库 → 顶栏 pill（未绑定不显示）
+  const openId = chat?.state.sessionId ?? sessions?.state.activeId ?? null
+  const kbName = sessions?.state.sessions.find((s) => s.id === openId)?.kbName ?? null
+  const kbPill = kbName ? (
+    <span
+      data-aiui-kb-pill=""
+      title="锁定检索范围"
+      className="shrink-0 rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-foreground"
+    >
+      {kbName}
+    </span>
+  ) : null
+  if (!agent && !kbPill) return null
   if (phone) {
+    // phone：meta 行保持原结构（truncate 单行），绑定 pill 作兄弟行（flex-col 纵排）
     return (
-      <span data-aiui-chat-meta="" className="max-w-full truncate text-[13px] text-tier-3">
-        {agent}
-        {model && ` · ${model}`}
-      </span>
+      <>
+        <span data-aiui-chat-meta="" className="max-w-full truncate text-[13px] text-tier-3">
+          {agent}
+          {model && ` · ${model}`}
+        </span>
+        {kbPill}
+      </>
     )
   }
   return (
@@ -158,6 +207,7 @@ function ChatMeta({ phone }: { phone: boolean }) {
           {model}
         </span>
       )}
+      {kbPill}
     </span>
   )
 }

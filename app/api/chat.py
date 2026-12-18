@@ -31,7 +31,7 @@ from app.api.deps import get_embedder, get_llm, get_store_factory
 from app.api.schemas import ChatIn, ResumeIn
 from app.core.config import get_settings
 from app.db.base import get_session
-from app.db.models import KB, Message, Run, Skill
+from app.db.models import AgentDefinition, KB, Message, Run, Skill
 from app.mcp.client import open_bundle
 from app.mcp.runner import LoopRunner
 from app.security import Principal, get_current_user
@@ -330,6 +330,17 @@ def chat(
         conv.tool_mode = effective_tool_mode
         session.commit()
 
+    # P4：会话绑定的自定义智能体（真源 = conv.agent_id，不重信请求参数——Review Focus #5）。
+    # active（存在且 enabled）→ mode/人设/技能子集/MCP 子集全按 def；悬空/停用 → 通用现状。
+    agent_def = None
+    if conv.agent_id is not None:
+        _def_row = session.get(AgentDefinition, conv.agent_id)
+        if _def_row is not None and _def_row.enabled:
+            agent_def = _def_row
+    persona = agent_def.system_prompt or None if agent_def is not None else None
+    if agent_def is not None:
+        body.mode = agent_def.mode  # 绑定优先（gateway 已同源解析，此处兜住 v1 直连）
+
     # v1 纪律①：user 消息即时落库——即使后续失败，问题也已在历史里
     session.add(Message(conversation_id=conv.id, role="user", content=body.query))
     session.commit()
@@ -343,7 +354,8 @@ def chat(
     # run-ledger：三通道统一登记——v1 直连 run_id=None → 兜底 uuid（保证所有 run 进台账）；
     # session 注入 DI 会话（与 _gen mid-stream commit 同域，测试环境天然落测试库）
     run_id = run_id or uuid.uuid4().hex
-    run_ledger.ensure_run(run_id, conv.id, session_id, user.id, agent_name,
+    run_ledger.ensure_run(run_id, conv.id, session_id, user.id,
+                          agent_name if agent_def is None else agent_def.name,
                           body.mode, session=session, model=s.llm_model or None)
     hits_out: list = []  # kb_search 最近一次检索的 hits（最后一次胜出）
     bundle = None        # MCP 请求级句柄（gen finally 关闭；rag 模式不合流）
@@ -355,7 +367,8 @@ def chat(
                 llm, _make_retriever(session, kb, user, embedder, store_factory,
                                      body.top_k, body.score_threshold),
                 checkpointer=checkpointer)
-            messages = assemble(session, conv, body.query, body.mode, with_system=False, llm=llm)
+            messages = assemble(session, conv, body.query, body.mode, with_system=False, llm=llm,
+                                persona=persona)
         except Exception as exc:
             # run-ledger（评审 Important 1）：构建阶段（建图/装配）失败时 _gen 尚未存在，
             # finally 兜底不会跑——这里显式落 failed，行不得永挂 running
@@ -369,7 +382,7 @@ def chat(
             # bundle 恒 None、runner 不启动）→ 无工具单节点直答图；rag 检索不在本分支。
             try:
                 graph = build_graph(llm, None, checkpointer=checkpointer)
-                messages = assemble(session, conv, body.query, body.mode, llm=llm)
+                messages = assemble(session, conv, body.query, body.mode, llm=llm, persona=persona)
             except Exception as exc:
                 session.rollback()
                 run_ledger.bump_run(run_id, session=session, status="failed",
@@ -384,11 +397,16 @@ def chat(
             # 与 stdio 子进程逐请求滞留。
             runner = LoopRunner()
             try:
-                bundle = open_bundle(session, runner, existing_names={t.name for t in tools})
+                bundle = open_bundle(session, runner, existing_names={t.name for t in tools},
+                                     conn_ids=(set(agent_def.mcp_ids)
+                                               if agent_def is not None and agent_def.mcp_ids is not None
+                                               else None))
                 warnings = list(bundle.warnings)
                 tools.extend(bundle.tools)
-                messages = _attach_skills(session, user, tools,
-                                          assemble(session, conv, body.query, body.mode, llm=llm))
+                messages = _attach_skills(
+                    session, user, tools,
+                    assemble(session, conv, body.query, body.mode, llm=llm, persona=persona),
+                    skill_ids=(agent_def.skill_ids if agent_def is not None else None))
                 graph = build_graph(llm, tools, max_rounds=s.agent_max_rounds,
                                     checkpointer=checkpointer,
                                     approval_snapshot=lambda: retrieval_service.to_refs(hits_out),
@@ -415,28 +433,41 @@ def chat(
 
 
 def _attach_skills(session: Session, user: Principal, tools: list, messages: list | None = None,
-                   always_tool: bool = False):
-    """P3 两段式技能注入（design §5.2）：agent/resume 分支挂 load_skill 工具，
-    并（仅新轮次）在 messages 首部 prepend 启用技能清单 SystemMessage。
-    无启用技能时新轮次一切不动（行为与基线一致）。
+                   always_tool: bool = False, skill_ids: list[int] | None = None):
+    """P3 两段式技能注入（design §5.2）+ P4 勾选子集：agent/resume 分支挂 load_skill
+    工具，并（仅新轮次）注入启用技能清单 SystemMessage。
+
+    skill_ids（P4）：None = 全量 own+enabled（通用对话现状）；list[int] = 勾选引用
+    ∩ enabled（**引用即授权**——候选在创建/更新时已校验为作者可选集合，运行时按
+    引用行现状解析、不按调用者归属重查，spec「引用分发语义」；勾选顺序保持）；
+    空交集且非 resume → 一切不动（引用悬空的自愈兜底在 load_skill 的 miss 引导文本）。
+
+    顺序契约（P4 钉死终审 deferred minor「system 共存顺序未钉」）：清单紧跟首个
+    SystemMessage（模式/人设 system 在前）；无 system 帧 → prepend（兼容不变）。
 
     resume 语义（§7.0 + 终审 I3 裁定）：resume 不 rerun assemble——这里只重挂工具
     （always_tool=True：空池也挂——checkpoint 可能仍带旧技能清单，模型调旧名必须
     遇到空池引导文本而非"未知工具"），system 清单保持 checkpoint 原样。"""
-    rows = list(session.scalars(
-        select(Skill).where(Skill.user_id == user.id, Skill.enabled.is_(True))
-    ))
+    q = select(Skill).where(Skill.enabled.is_(True))
+    if skill_ids is None:
+        rows = list(session.scalars(q.where(Skill.user_id == user.id)))
+    else:
+        picked = list(session.scalars(q.where(Skill.id.in_(skill_ids)))) if skill_ids else []
+        order = {sid: i for i, sid in enumerate(skill_ids)}
+        rows = sorted(picked, key=lambda r: order.get(r.id, len(order)))
     if not rows and not always_tool:
         return messages
     tools.append(make_load_skill_tool(rows))
     if messages is None:
         return None
     listing = "\n".join(f"- {r.name}：{r.description}" for r in rows) or "（当前没有可用的技能）"
-    block = (
+    block = SystemMessage(content=(
         "你可以使用以下技能（每项是完成某类任务的标准做法）。任务匹配某项时，"
         f"先调用 load_skill 工具加载其全文，再严格照其步骤执行：\n{listing}"
-    )
-    return [SystemMessage(content=block), *messages]
+    ))
+    if messages and isinstance(messages[0], SystemMessage):
+        return [messages[0], block, *messages[1:]]
+    return [block, *messages]
 
 
 @chat_router.post("/resume")
@@ -464,11 +495,18 @@ async def chat_resume(
     kbs = [kb] if kb is not None else kb_service.list_kbs(session, user)
     tools = list(BUILTIN_TOOLS)
     tools.append(make_kb_search_tool(kbs, session, embedder, store_factory, hits_out))
-    _attach_skills(session, user, tools, always_tool=True)  # resume：恒挂工具（空池引导自愈），清单保持 checkpoint 原样（§7.0）
+    # P4：resume 技能子集按会话绑定的 def（恒挂语义不变——checkpoint 清单保持原样）
+    _def_row = session.get(AgentDefinition, conv.agent_id) if conv.agent_id is not None else None
+    _agent_def = _def_row if (_def_row is not None and _def_row.enabled) else None
+    _attach_skills(session, user, tools, always_tool=True,
+                   skill_ids=(_agent_def.skill_ids if _agent_def is not None else None))
     bundle = None
     runner = LoopRunner()
     try:
-        bundle = open_bundle(session, runner, existing_names={t.name for t in tools})
+        bundle = open_bundle(session, runner, existing_names={t.name for t in tools},
+                             conn_ids=(set(_agent_def.mcp_ids)
+                                       if _agent_def is not None and _agent_def.mcp_ids is not None
+                                       else None))
         tools.extend(bundle.tools)
         graph = build_graph(llm, tools, max_rounds=s.agent_max_rounds,
                             checkpointer=get_checkpointer(),

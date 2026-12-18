@@ -1,0 +1,33 @@
+{
+  "sdk": 1,
+  "project": "ragbase P3 · MCP 管理页 + 技能页",
+  "brief": "延续现有 PraisonAIUI Pro 风格（Geist / indigo accent / hairline / 8-12px radius / 中文文案），每方向含 MCP 连接页与技能页两屏，仅骨架与编辑形态不同",
+  "lang": "zh",
+  "nativeViewport": "1440x1900",
+  "candidates": [
+    {
+      "source": "a.html",
+      "name": "A · 表格 + 详情面板",
+      "concept": "模板标准形：工具条 + 紧凑表格 + 360px 详情面板，选中即详情，信息密度最高",
+      "typography": "Geist 15px 基准；表格 tabular-nums 14px；正文预览 Geist Mono 12.5px",
+      "palette": ["#ffffff", "#f7f7f8", "#f4f4f5", "#18181b", "#4f46e5", "#15803d", "#dc2626"],
+      "traits": ["KnowledgePage 同款骨架，实现成本最低", "详情面板只读 facts + 操作", "适合字段多的 MCP 配置", "编辑走弹窗或跳转"]
+    },
+    {
+      "source": "b.html",
+      "name": "B · 卡片画廊 + Modal 编辑",
+      "concept": "库的视觉感：工具条 + 卡片网格，编辑走全屏 Modal（画面含打开态），最贴近画廊模板；graphite 墨色 accent",
+      "typography": "Geist 15px 基准；卡片名 15/600；modal 正文 Geist Mono 13px",
+      "palette": ["#ffffff", "#f7f7f8", "#f4f4f5", "#18181b", "#52525b", "#15803d", "#dc2626"],
+      "traits": ["技能像卡牌库，视觉辨识度最高", "启用开关直接在卡片上", "停用卡片整卡降灰", "Modal 编辑与列表互不挤压", "graphite 墨色 accent（用户已确认去淡紫）"]
+    },
+    {
+      "source": "c.html",
+      "name": "C · 常驻编辑双栏",
+      "concept": "管理即编辑：窄列表 + settings 分区卡 / 正文编辑器常驻主区，无弹窗，未保存更改有底部状态条",
+      "typography": "Geist 15px 基准；分区标题 13/600；编辑器 Geist Mono 13px/1.7",
+      "palette": ["#ffffff", "#f7f7f8", "#f4f4f5", "#18181b", "#4f46e5", "#15803d", "#dc2626"],
+      "traits": ["settings 模板式分区卡（基本信息/连接配置/运行）", "技能正文编辑器常驻，所见即所得", "保存条统一承载未保存状态", "长正文编辑体验最好"]
+    }
+  ]
+}

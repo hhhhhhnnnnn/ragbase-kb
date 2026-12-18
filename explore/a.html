@@ -1,63 +1,204 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>A · 工程台延续</title>
+<title>方向 A · 表格 + 详情面板</title>
 <style>
-  :root{--bg:#0e0f13;--panel:#16171d;--panel2:#101118;--bd:#262836;--txt:#e8e9f0;--dim:#9aa0b5;--acc:#7c83ff;--ok:#4a8f6d;--err:#e5696f}
-  *{margin:0;box-sizing:border-box;font-family:"Segoe UI",system-ui,sans-serif}
-  body{background:#0a0b0e;color:var(--txt);padding:32px;display:grid;gap:48px}
-  .tag{font-size:12px;color:var(--dim);letter-spacing:.1em}
-  /* ── 登录态 ── */
-  .screen{height:520px;background:var(--bg);border:1px solid var(--bd);border-radius:12px;display:grid;place-items:center;position:relative;overflow:hidden}
-  .card{width:340px;background:var(--panel);border:1px solid var(--bd);border-radius:10px;padding:28px;display:grid;gap:14px}
-  .logo{width:34px;height:34px;border-radius:8px;background:var(--acc);color:#fff;display:grid;place-items:center;font-weight:700}
-  .brand{display:flex;gap:10px;align-items:center}
-  .brand b{font-size:15px} .brand span{font-size:11px;color:var(--dim)}
-  input{background:var(--panel2);border:1px solid var(--bd);border-radius:8px;height:38px;padding:0 12px;color:var(--txt);font-size:13px;outline:none}
-  input:focus{border-color:var(--acc)}
-  .btn{background:var(--acc);border:none;border-radius:8px;height:38px;color:#0e0f13;font-weight:600;font-size:13px;cursor:pointer}
-  .hint{font-size:11px;color:var(--dim)}
-  /* ── 应用内顶栏 ── */
-  .app{height:220px;background:var(--bg);border:1px solid var(--bd);border-radius:12px;display:flex}
-  .rail{width:52px;background:var(--panel2);border-right:1px solid var(--bd);display:flex;flex-direction:column;align-items:center;gap:14px;padding-top:14px}
-  .ric{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--dim);font-size:14px}
-  .ric.on{background:var(--panel);color:var(--txt);outline:1px solid var(--bd)}
-  .main{flex:1;display:flex;flex-direction:column}
-  .top{height:46px;border-bottom:1px solid var(--bd);display:flex;align-items:center;padding:0 16px;gap:12px}
-  .crumb{font-size:13px;color:var(--dim)} .crumb b{color:var(--txt)}
-  .chip{margin-left:auto;display:flex;align-items:center;gap:10px;font-size:12px}
-  .dot{width:7px;height:7px;border-radius:50%;background:var(--ok)}
-  .who{color:var(--txt);background:var(--panel);border:1px solid var(--bd);border-radius:999px;padding:5px 12px}
-  .out{color:var(--dim);background:none;border:1px solid var(--bd);border-radius:8px;padding:5px 12px;cursor:pointer}
-  .work{flex:1;display:grid;place-items:center;color:#3a3d4d;font-size:13px}
+/* ── Pro tokens 基底（延续现有风格：Geist/indigo/hairline）────────────── */
+:root{
+  --bg:#ffffff; --fg:#18181b; --sidebar:#f7f7f8; --muted:#f4f4f5;
+  --border:#e4e4e7; --input:#d4d4d8; --subtle:#66666e; --muted-fg:#52525b;
+  --accent:#4f46e5; --link:#4338ca; --accent-soft:rgba(79,70,229,.10);
+  --success:#15803d; --success-soft:#ecfdf3; --danger:#dc2626; --danger-soft:#fff5f5;
+  --shadow-sm:0 1px 2px rgba(24,24,27,.06),0 1px 3px rgba(24,24,27,.08);
+  --shadow-md:0 2px 4px rgba(24,24,27,.05),0 4px 12px rgba(24,24,27,.08);
+  --sans:"Geist",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:"Geist Mono",ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#ebebee;font-family:var(--sans);color:var(--fg);font-size:15px;line-height:1.6;padding:24px;display:flex;flex-direction:column;gap:28px;align-items:center}
+.screen{width:1440px;height:880px;background:var(--bg);border-radius:12px;border:1px solid var(--border);overflow:hidden;display:flex;box-shadow:var(--shadow-md)}
+.divider{width:1440px;text-align:center;font-size:13px;color:var(--subtle);margin-top:-12px}
+.divider b{color:var(--fg);font-weight:600}
+
+/* shell：256 侧栏 + 48 顶栏 */
+.shell{display:flex;width:100%;height:100%}
+.nav{width:256px;background:var(--sidebar);border-right:1px solid var(--border);display:flex;flex-direction:column;padding:12px 8px;gap:2px;flex-shrink:0}
+.brand{display:flex;align-items:center;gap:8px;padding:8px 10px 16px;font-weight:600;font-size:15px;letter-spacing:-.01em}
+.brand .mark{width:24px;height:24px;border-radius:7px;background:var(--accent);color:#fff;font-size:13px;font-weight:600;display:grid;place-items:center}
+.nav .grp{font-size:13px;font-weight:600;color:var(--subtle);padding:12px 10px 4px}
+.nav a{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border-radius:8px;font-size:14px;color:var(--muted-fg);text-decoration:none}
+.nav a .ic{width:16px;text-align:center;font-size:13px;opacity:.75}
+.nav a:hover{background:var(--muted)}
+.nav a.on{background:var(--accent-soft);color:var(--accent);font-weight:500}
+.nav a.on .ic{opacity:1}
+.main{flex:1;display:flex;flex-direction:column;min-width:0}
+.head{height:48px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;padding:0 16px;flex-shrink:0}
+.head .t{font-weight:600;font-size:15px;letter-spacing:-.01em}
+.head .agent{font-size:13px;color:var(--subtle)}
+.head .sp{flex:1}
+.kbd{font-size:12px;color:var(--subtle);border:1px solid var(--border);border-radius:6px;padding:2px 7px;background:var(--muted)}
+
+/* 通用控件 */
+.btn{height:32px;border-radius:8px;font-size:14px;font-family:inherit;display:inline-flex;align-items:center;gap:6px;padding:0 12px;cursor:default;border:1px solid transparent}
+.btn.primary{background:var(--accent);color:#fff;font-weight:500}
+.btn.outline{border-color:var(--input);background:transparent;color:var(--fg)}
+.btn.ghost{color:var(--muted-fg)}
+.btn.sm{height:28px;font-size:13px;padding:0 10px}
+.btn.danger-o{border-color:var(--input);color:var(--danger)}
+.search{height:32px;border:1px solid var(--input);border-radius:8px;font-size:14px;color:var(--subtle);display:flex;align-items:center;gap:6px;padding:0 10px;width:240px;background:transparent}
+.seg{display:flex;border:1px solid var(--input);border-radius:8px;overflow:hidden}
+.seg span{font-size:13px;padding:0 12px;height:30px;display:flex;align-items:center;color:var(--muted-fg)}
+.seg span.on{background:var(--accent-soft);color:var(--accent);font-weight:500}
+.pill{display:inline-flex;align-items:center;gap:5px;font-size:12px;border-radius:999px;padding:2px 9px;font-weight:500}
+.pill .dot{width:6px;height:6px;border-radius:999px}
+.pill.ok{background:var(--success-soft);color:var(--success)}.pill.ok .dot{background:var(--success)}
+.pill.off{background:var(--muted);color:var(--subtle)}.pill.off .dot{background:var(--input)}
+.pill.t{background:var(--accent-soft);color:var(--accent);font-family:var(--mono);font-weight:500}
+.switch{width:32px;height:18px;border-radius:999px;background:var(--accent);position:relative;flex-shrink:0}
+.switch i{position:absolute;top:2px;right:2px;width:14px;height:14px;border-radius:999px;background:#fff}
+.switch.off{background:var(--input)}.switch.off i{left:2px;right:auto}
+
+/* 方向 A 骨架：toolbar + 表格 + 360 详情面板 */
+.bodyA{flex:1;display:flex;min-height:0}
+.workA{flex:1;display:flex;flex-direction:column;min-width:0}
+.toolbar{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border)}
+.toolbar .cnt{font-size:13px;color:var(--subtle);margin-left:auto}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+thead th{height:36px;background:var(--muted);font-size:12px;font-weight:500;color:var(--muted-fg);text-align:left;padding:0 12px}
+tbody td{height:40px;padding:0 12px;font-size:14px;border-top:1px solid var(--border)}
+tbody tr.sel td{background:var(--accent-soft)}
+tbody tr td .name{font-weight:500}
+tbody td .desc{color:var(--muted-fg);font-size:13px;max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+td.mono,span.mono{font-family:var(--mono);font-size:13px}
+.op{color:var(--subtle);font-size:13px;margin-right:10px}
+.detail{width:360px;border-left:1px solid var(--border);display:flex;flex-direction:column;flex-shrink:0}
+.d-head{padding:14px 16px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px}
+.d-head .nm{font-weight:600;font-size:15px;letter-spacing:-.01em}
+.d-head .sp{flex:1}
+.facts{padding:12px 16px;display:grid;grid-template-columns:88px 1fr;row-gap:10px;font-size:14px}
+.facts .k{color:var(--subtle);font-size:13px}
+.facts .v{color:var(--fg)}
+.d-sec{font-size:13px;font-weight:600;color:var(--subtle);padding:10px 16px 4px}
+.preview{margin:4px 16px 12px;background:var(--muted);border-radius:10px;padding:12px 14px;font-family:var(--mono);font-size:12.5px;line-height:1.7;color:var(--muted-fg);white-space:pre-wrap}
+.preview b{color:var(--fg);font-weight:600}
+.d-foot{margin-top:auto;padding:12px 16px;border-top:1px solid var(--border);display:flex;gap:8px}
+.d-foot .sp{flex:1}
 </style>
 </head>
 <body>
-  <div>
-    <div class="tag">① 登录态 · 居中工程卡片（延续 M6 语言）</div>
-    <div class="screen">
-      <div class="card">
-        <div class="brand"><div class="logo">r</div><div><b>登录 ragbase</b><br><span>本地知识引擎 · 工程台</span></div></div>
-        <input placeholder="用户名" value="admin">
-        <input placeholder="密码" type="password" value="········">
-        <button class="btn">登 录</button>
-        <div class="hint">用户名或密码错误时在此行提示，不区分存在性</div>
-      </div>
-    </div>
-  </div>
-  <div>
-    <div class="tag">② 应用内 · 顶栏右侧身份胶囊 + 退出</div>
-    <div class="app">
-      <div class="rail"><div class="ric">r</div><div class="ric on">💬</div><div class="ric">📚</div><div class="ric">🔌</div></div>
-      <div class="main">
-        <div class="top">
-          <div class="crumb">💬 对话 / <b>samples</b></div>
-          <div class="chip"><span class="dot"></span><span class="who">🟢 admin</span><button class="out">退出</button></div>
+
+<!-- ═══ 屏 1 · MCP 连接：表格 + 详情面板 ═══ -->
+<div class="screen"><div class="shell">
+  <nav class="nav">
+    <div class="brand"><span class="mark">r</span>ragbase</div>
+    <div class="grp">智能</div>
+    <a href="#" class="on"><span class="ic">💬</span>对话</a>
+    <a href="#"><span class="ic">🧩</span>技能</a>
+    <a href="#"><span class="ic">🔌</span>MCP 连接</a>
+    <div class="grp">知识</div>
+    <a href="#"><span class="ic">📚</span>知识库</a>
+    <div class="grp">管理</div>
+    <a href="#"><span class="ic">👥</span>用户管理</a>
+  </nav>
+  <div class="main">
+    <div class="head"><span class="t">MCP 连接</span><span class="agent">知识库问答 · glm-5.3</span><span class="sp"></span><span class="kbd">⌘K</span></div>
+    <div class="bodyA">
+      <div class="workA">
+        <div class="toolbar">
+          <div class="search">⌕ 搜索连接…</div>
+          <div class="seg"><span class="on">全部</span><span>stdio</span><span>HTTP</span></div>
+          <span class="cnt">5 个连接 · 4 个已启用</span>
+          <button class="btn primary">＋ 新建连接</button>
         </div>
-        <div class="work">— 会话工作区 —</div>
+        <table>
+          <thead><tr><th style="width:200px">名称</th><th style="width:150px">传输</th><th style="width:96px">状态</th><th>描述</th><th style="width:72px">超时</th><th style="width:120px"></th></tr></thead>
+          <tbody>
+            <tr class="sel"><td><span class="name">mysql-prod</span></td><td><span class="pill t">stdio</span></td><td><span class="pill ok"><span class="dot"></span>已启用</span></td><td><span class="desc">主库只读查询（订单、用户、库存）</span></td><td class="mono">30s</td><td><span class="op">编辑</span><span class="op">删除</span></td></tr>
+            <tr><td><span class="name">redis-cache</span></td><td><span class="pill t">stdio</span></td><td><span class="pill ok"><span class="dot"></span>已启用</span></td><td><span class="desc">缓存键值巡检与清理</span></td><td class="mono">30s</td><td><span class="op">编辑</span><span class="op">删除</span></td></tr>
+            <tr><td><span class="name">tavily-search</span></td><td><span class="pill t">HTTP</span></td><td><span class="pill ok"><span class="dot"></span>已启用</span></td><td><span class="desc">联网搜索（Tavily）</span></td><td class="mono">60s</td><td><span class="op">编辑</span><span class="op">删除</span></td></tr>
+            <tr><td><span class="name" style="color:var(--subtle)">time-server</span></td><td><span class="pill t">stdio</span></td><td><span class="pill off"><span class="dot"></span>已停用</span></td><td><span class="desc">时间与时区查询</span></td><td class="mono">15s</td><td><span class="op">编辑</span><span class="op">删除</span></td></tr>
+            <tr><td><span class="name">filesystem</span></td><td><span class="pill t">stdio</span></td><td><span class="pill ok"><span class="dot"></span>已启用</span></td><td><span class="desc">部署机工作目录文件读写</span></td><td class="mono">30s</td><td><span class="op">编辑</span><span class="op">删除</span></td></tr>
+          </tbody>
+        </table>
       </div>
+      <aside class="detail">
+        <div class="d-head"><span class="nm">mysql-prod</span><span class="sp"></span><span class="pill ok"><span class="dot"></span>已启用</span></div>
+        <div class="facts">
+          <span class="k">传输</span><span class="v"><span class="pill t">stdio</span></span>
+          <span class="k">命令</span><span class="v mono">uvx mcp-server-mysql</span>
+          <span class="k">参数</span><span class="v mono">--read-only --dsn=…</span>
+          <span class="k">超时</span><span class="v">30 秒</span>
+          <span class="k">描述</span><span class="v">主库只读查询（订单、用户、库存）</span>
+          <span class="k">凭据</span><span class="v mono" style="color:var(--subtle)">MYSQL_DSN=••••••••</span>
+        </div>
+        <div class="d-sec">说明</div>
+        <div class="preview">连接为 admin 托管的共享资源：
+所有登录用户在对话中可用；
+普通用户仅见脱敏信息。</div>
+        <div class="d-foot"><button class="btn outline sm">停用</button><span class="sp"></span><button class="btn danger-o sm">删除</button><button class="btn primary sm">编辑</button></div>
+      </aside>
     </div>
   </div>
+</div></div>
+
+<div class="divider">同一骨架 · <b>技能</b>页</div>
+
+<!-- ═══ 屏 2 · 技能：表格 + 正文预览详情 ═══ -->
+<div class="screen"><div class="shell">
+  <nav class="nav">
+    <div class="brand"><span class="mark">r</span>ragbase</div>
+    <div class="grp">智能</div>
+    <a href="#"><span class="ic">💬</span>对话</a>
+    <a href="#" class="on"><span class="ic">🧩</span>技能</a>
+    <a href="#"><span class="ic">🔌</span>MCP 连接</a>
+    <div class="grp">知识</div>
+    <a href="#"><span class="ic">📚</span>知识库</a>
+    <div class="grp">管理</div>
+    <a href="#"><span class="ic">👥</span>用户管理</a>
+  </nav>
+  <div class="main">
+    <div class="head"><span class="t">技能</span><span class="agent">知识库问答 · glm-5.3</span><span class="sp"></span><span class="kbd">⌘K</span></div>
+    <div class="bodyA">
+      <div class="workA">
+        <div class="toolbar">
+          <div class="search">⌕ 搜索技能…</div>
+          <div class="seg"><span class="on">全部</span><span>已启用</span><span>已停用</span></div>
+          <span class="cnt">4 个技能 · 3 个已启用</span>
+          <button class="btn primary">＋ 新建技能</button>
+        </div>
+        <table>
+          <thead><tr><th style="width:200px">名称</th><th style="width:96px">状态</th><th>描述</th><th style="width:88px">大小</th><th style="width:110px">更新于</th><th style="width:120px"></th></tr></thead>
+          <tbody>
+            <tr class="sel"><td><span class="name">部署排障手册</span></td><td><span class="pill ok"><span class="dot"></span>已启用</span></td><td><span class="desc">部署失败时的标准排查顺序与修复动作</span></td><td class="mono">8.2K 字</td><td class="mono">16:42</td><td><span class="op">编辑</span><span class="op">删除</span></td></tr>
+            <tr><td><span class="name">周报生成</span></td><td><span class="pill ok"><span class="dot"></span>已启用</span></td><td><span class="desc">按「本周进展 / 数据 / 下周计划」三段输出</span></td><td class="mono">2.1K 字</td><td class="mono">周四</td><td><span class="op">编辑</span><span class="op">删除</span></td></tr>
+            <tr><td><span class="name" style="color:var(--subtle)">SQL 审查</span></td><td><span class="pill off"><span class="dot"></span>已停用</span></td><td><span class="desc">慢查询定位与索引建议的检查清单</span></td><td class="mono">3.4K 字</td><td class="mono">周三</td><td><span class="op">编辑</span><span class="op">删除</span></td></tr>
+            <tr><td><span class="name">会议纪要整理</span></td><td><span class="pill ok"><span class="dot"></span>已启用</span></td><td><span class="desc">从录音转写提取决议、行动项与负责人</span></td><td class="mono">1.6K 字</td><td class="mono">周一</td><td><span class="op">编辑</span><span class="op">删除</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <aside class="detail">
+        <div class="d-head"><span class="nm">部署排障手册</span><span class="sp"></span><span class="switch" title="已启用"><i></i></span></div>
+        <div class="facts">
+          <span class="k">描述</span><span class="v">部署失败时的标准排查顺序与修复动作</span>
+          <span class="k">大小</span><span class="v">8,214 字 / 上限 32,000</span>
+          <span class="k">更新于</span><span class="v">今天 16:42</span>
+        </div>
+        <div class="d-sec">正文预览</div>
+        <div class="preview"><b>排查顺序</b>
+1. 服务端口与进程状态
+2. 依赖服务连通性（DB / Redis）
+3. 配置差异（config.yaml diff）
+4. 日志错误聚合（近 10 分钟）
+
+<b>修复动作</b>
+- 端口占用 → 换端口并重启
+- DB 不通 → 检查连接串与白名单</div>
+        <div class="d-foot"><span class="sp"></span><button class="btn danger-o sm">删除</button><button class="btn primary sm">编辑</button></div>
+      </aside>
+    </div>
+  </div>
+</div></div>
+
 </body>
 </html>

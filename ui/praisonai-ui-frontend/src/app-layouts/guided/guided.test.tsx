@@ -159,7 +159,7 @@ test('agentOf: the last reply’s agent, else the session’s', () => {
 
 function sessionsFeed(state: Partial<SessionsState>): SessionsFeed {
   const full: SessionsState = { sessions: [], activeId: null, runningIds: new Set(), loading: false, ...state }
-  return { get: () => full, subscribe: () => () => {}, select: () => {}, create: () => {}, rename: async () => {}, remove: async () => {}, refresh: async () => {} }
+  return { get: () => full, subscribe: () => () => {}, select: () => {}, create: () => {}, rename: async () => {}, remove: async () => {}, refresh: async () => {}, bindKb: async () => {} }
 }
 
 const Outlet: ComponentType<{ className?: string }> = () => createElement('div', { 'data-outlet': '' })

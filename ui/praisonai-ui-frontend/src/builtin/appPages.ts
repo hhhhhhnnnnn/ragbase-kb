@@ -53,6 +53,12 @@ export const appPageBuiltins: readonly BuiltinPlugin[] = Object.freeze([
   // ragbase: admin-only account management (the manifest filters the page out
   // for non-admins server-side; the page gates itself off /api/auth/status).
   pagePlugin('builtin.users', 'users', () => import('@/app-pages/users/UsersPage')),
+  // ragbase P3: skill packs — user-managed instruction cards the agent loads
+  // on demand via the load_skill tool (two-stage injection, design §5.2).
+  pagePlugin('builtin.skills', 'skills', () => import('@/app-pages/skills/SkillsPage')),
+  // ragbase P3: MCP connection management — admin CRUD cards, read-only
+  // redacted cards for everyone else (the backend enforces the redaction).
+  pagePlugin('builtin.mcp', 'mcp', () => import('@/app-pages/mcp/McpPage')),
   pagePlugin('builtin.logs', 'logs', () => import('@/app-pages/logs/LogsPage')),
   pagePlugin('builtin.config', 'config', () => import('@/app-pages/settings/SettingsPage'), settingsCommand),
   pagePlugin('builtin.cron', 'cron', () => import('@/app-pages/cron/CronPage')),

@@ -30,7 +30,8 @@ import { cn } from '@/lib/utils'
 import { useLayout } from '@/sdk/layouts'
 import type { ShellPage } from '@/sdk/manifest'
 import { useManifest } from '@/sdk/services'
-import { fetchAgents, fetchStarters, type ChatAgent, type ChatSession } from './api'
+import { fetchAgentByName, fetchAgents, fetchStarters, type ChatAgent, type ChatSession } from './api'
+import { agentMonogram, welcomeFor, type AgentIdentity } from './agentIdentity'
 import type { ConnectionStatus } from './protocol'
 import { takePendingPrefill, takePendingSessionSelect } from './register'
 import { SessionRail } from './SessionRail'
@@ -185,7 +186,25 @@ export default function ChatPage({ page, transport: transportProp, embedded }: C
     if (!embedded && initial.session) sessionsStore.select(initial.session)
   }, [embedded, initial])
   const [agents, setAgents] = useState<ChatAgent[]>([])
-  const [agent, setAgent] = useState(embedded?.agent ?? '')
+  const [agent, setAgent] = useState(embedded?.agent ?? '') // 通用草稿的选择器值
+  // P4 深链（终审修复轮重构，验收反馈：页面级锁定把后续会话全困在智能体视图里）：
+  // ?agent= 只锁定**草稿**——身份随「活动会话的绑定」派生（会话行 agent 字段为准），
+  // 切换会话自由；锁定不再绑定页面生命周期。
+  const urlAgent = embedded ? null : initial.agent ?? null
+  const [draftAgent, setDraftAgent] = useState(urlAgent ?? '') // 草稿期锁定的 agent 名
+  const [draftSid, setDraftSid] = useState<string | null>(null) // 草稿创建的会话 id
+  const [identity, setIdentity] = useState<AgentIdentity | null>(null)
+  const [identityMissing, setIdentityMissing] = useState(false)
+  const sessionAgentName = sessionId
+    ? (sessions.sessions.find((s) => s.id === sessionId)?.agent ?? null)
+    : null
+  // 活动上下文的 agent 名：无会话 = 深链锁定名；会话 = 行绑定（草稿刚落库、行未刷新时沿锁定名）
+  const activeAgentName = !sessionId
+    ? (draftAgent || null)
+    : sessionId === draftSid
+      ? ((sessionAgentName ?? draftAgent) || null)
+      : sessionAgentName
+  const draftLocked = !sessionId && draftAgent !== '' && !identityMissing
   const [starters, setStarters] = useState<AiuiStarter[] | undefined>(undefined)
   const [welcome, setWelcome] = useState(embedded?.welcome ?? '')
   const [query, setQuery] = useState('')
@@ -216,7 +235,8 @@ export default function ChatPage({ page, transport: transportProp, embedded }: C
   const host = chat ? use(loadPresentationHost()) : null
   const presentation = useMemo<ThreadPresentation | undefined>(() => chat && { chat, host, sessionId }, [chat, host, sessionId])
 
-  // Initial data: sessions, agents (with ?agent= preselect), starters.
+  // Initial data: sessions, agents, starters.（P4：?agent= 的预选由 draftAgent/
+  // activeAgentName 派生承担，不再走 fetchAgents 命中预选；通用欢迎白按需单独取。）
   useEffect(() => {
     let alive = true
     void sessionsStore.refresh()
@@ -224,39 +244,79 @@ export default function ChatPage({ page, transport: transportProp, embedded }: C
       .then((list) => {
         if (!alive) return
         setAgents(list)
-        const want = initial.agent?.toLowerCase()
-        const hit = want ? list.find((a) => a.name.toLowerCase() === want) : undefined
-        if (hit) setAgent(hit.name)
       })
       .catch(() => undefined)
     void fetchStarters()
       .then((list) => alive && setStarters(list.length ? list : DEFAULT_STARTERS))
       .catch(() => alive && setStarters(DEFAULT_STARTERS))
-    // Its own small chunk: the greeting never delays the chat's first screen.
-    if (!embedded?.welcome) {
-      void import('./welcome')
-        .then(({ fetchWelcome }) => fetchWelcome())
-        .then((text) => alive && setWelcome(text))
-        .catch(() => undefined)
-    }
     return () => {
       alive = false
     }
-  }, [embedded?.welcome, initial.agent])
+  }, [embedded])
 
-  // Mirror the selection into ?session= (and drop a consumed ?agent=).
+  // 通用对话保留服务端开场白（独立懒加载 chunk）；agent 上下文由下方身份 effect
+  // 以本地 welcomeFor 覆盖。
+  useEffect(() => {
+    if (embedded?.welcome || activeAgentName) return
+    let alive = true
+    void import('./welcome')
+      .then(({ fetchWelcome }) => fetchWelcome())
+      .then((text) => alive && setWelcome(text))
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [embedded?.welcome, activeAgentName])
+  // P4：活动 agent 身份取数（by-name；404 = 悬空/停用/不可见 → 灰字回落通用）
+  useEffect(() => {
+    if (!activeAgentName) {
+      setIdentity(null)
+      setIdentityMissing(false)
+      return
+    }
+    let alive = true
+    setIdentity(null)
+    setIdentityMissing(false)
+    void fetchAgentByName(activeAgentName)
+      .then((a) => {
+        if (!alive) return
+        if (a) {
+          setIdentity({ name: a.name, description: a.description })
+        } else {
+          setIdentityMissing(true)
+          if (!sessionId) setDraftAgent('') // 深链悬空：草稿锁定一并解除（新轮次走通用）
+        }
+      })
+      .catch(() => {
+        if (alive) setIdentityMissing(true)
+      })
+    return () => {
+      alive = false
+    }
+  }, [activeAgentName, sessionId])
+
+  // P4：身份落地 → 本地欢迎白覆盖（agent 上下文不用通用开场白）
+  useEffect(() => {
+    if (activeAgentName && identity && identity.name === activeAgentName) {
+      setWelcome(welcomeFor(identity))
+    }
+  }, [activeAgentName, identity])
+
+  // Mirror the selection into ?session= (and drop a consumed ?agent= —
+  // the param matters only while a pure draft is locked; sessions carry the
+  // binding in their own row from then on).
   useEffect(() => {
     if (embedded) return
     try {
       const url = new URL(window.location.href)
       if (sessionId) url.searchParams.set('session', sessionId)
       else url.searchParams.delete('session')
-      url.searchParams.delete('agent')
+      if (!draftAgent || sessionId) url.searchParams.delete('agent')
       if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url)
     } catch {
       /* non-browser URL: nothing to mirror */
     }
-  }, [embedded, sessionId])
+  }, [embedded, sessionId, draftAgent])
 
   const select = useCallback(
     (id: string | null) => {
@@ -268,15 +328,17 @@ export default function ChatPage({ page, transport: transportProp, embedded }: C
     [embedded],
   )
 
-  const clearNotice = useCallback(() => setNotice(null), [])
-
   const onCreated = useCallback(
     (sid: string) => {
       if (embedded) setLocalSession(sid)
       sessionsStore.noteCreated(sid)
+      // P4：草稿创建的会话——锁定名随 sid 走（行数据未刷新时身份/标题不断档）
+      if (draftAgent) setDraftSid(sid)
     },
-    [embedded],
+    [embedded, draftAgent],
   )
+
+  const clearNotice = useCallback(() => setNotice(null), [])
 
   // 工具权限三档（tool-permission-mode）：档位在渲染路径从 sessions 快照**派生**——
   // 会话行晚到（刷新 ?session=X 后列表才加载）也会跟随行值，绝不把已持久化的
@@ -301,7 +363,7 @@ export default function ChatPage({ page, transport: transportProp, embedded }: C
   const { runtime, thread, setComposerText, sessionId: threadSessionId } = useAiuiRuntime({
     sessionId,
     transport,
-    agentName: agent || undefined,
+    agentName: (sessionId ? sessionAgentName : (draftAgent || agent)) || undefined,
     toolMode,
     starters,
     onSessionCreated: onCreated,
@@ -380,7 +442,10 @@ export default function ChatPage({ page, transport: transportProp, embedded }: C
   const icons = useMemo(() => starterIcons(starters), [starters])
 
   const current = sessionId ? sessions.sessions.find((s) => s.id === sessionId) : undefined
-  const heading = embedded ? page.title || 'Agent Chat' : current?.title ?? (sessionId ? 'Chat' : 'New chat')
+  const heading = embedded ? page.title || 'Agent Chat'
+    // P4 验收反馈：锁定草稿的标题 = 智能体名（产生会话标题后仍随标题走）
+    : draftLocked && identity && identity.name === activeAgentName ? identity.name
+    : current?.title ?? (sessionId ? 'Chat' : 'New chat')
 
   const toggleRail = () => {
     setRailHidden((h) => {
@@ -389,6 +454,8 @@ export default function ChatPage({ page, transport: transportProp, embedded }: C
     })
   }
 
+  // P4 终审修复轮：会话列表不再按锁定 agent 过滤（验收反馈——切换必须自由）；
+  // 各行以身份角标/灰字区分归属（SessionList）。
   const railProps = {
     sessions: sessions.sessions as ChatSession[],
     loading: sessions.loading,
@@ -447,7 +514,18 @@ export default function ChatPage({ page, transport: transportProp, embedded }: C
           )}
           <div className={cn('mx-auto flex w-full max-w-[760px] min-w-0 items-center gap-1.5', ownRail && 'pl-7 @[54rem]:pl-0')} data-chat-header-column>
             <Heading className="min-w-0 flex-1 truncate text-sm font-medium text-foreground" data-chat-title>{heading}</Heading>
-            <AgentPicker agents={agents} value={agent} onChange={setAgent} />
+            {activeAgentName && identity && identity.name === activeAgentName ? (
+              <span className="flex shrink-0 items-center gap-1.5" data-chat-agent-identity title={identity.description}>
+                <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent-soft text-[11px] font-semibold">{agentMonogram(identity.name)}</span>
+                <span className="hidden min-w-0 max-w-[10rem] truncate text-sm font-medium text-foreground sm:inline">{identity.name}</span>
+              </span>
+            ) : identityMissing && activeAgentName ? (
+              <span className="shrink-0 text-xs text-muted-foreground">原智能体已删除</span>
+            ) : activeAgentName ? (
+              <span className="shrink-0 text-xs text-muted-foreground" role="status" aria-label="Loading agent identity">…</span>
+            ) : (
+              <AgentPicker agents={agents} value={agent} onChange={setAgent} />
+            )}
             <ConnectionBadge status={thread.signals.connection} transport={transport} quiet={!!chat} />
             {chat?.aside && <span className="contents" ref={setAsideSlot} />}
           </div>

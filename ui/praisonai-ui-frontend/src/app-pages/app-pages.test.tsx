@@ -15,7 +15,7 @@ import { ago, providerName, toMs } from './shared'
 import { filterRows, sessionRows, sortRows } from './sessions/model'
 import { logEntries, logsAsText } from './logs/model'
 import { changedPaths, getPath, matchField, providerNote, sentenceCase, setPath, settingsSections, valueOf } from './settings/model'
-import { agentRows, draftError, draftOf, filterAgents, modelOptions, monogram, payloadOf, sortAgents, summaryOf } from './agents/model'
+import { agentRows, clearInertFields, emptyForm, formComplete, monogram, rowToForm, summaryOf, toCreateBody, toUpdateBody } from './agents/model'
 import { attentionLabel, featureHealth, formatCost, greeting, providerLine, series, sparkPath, summary } from './overview/model'
 import SessionsPage from './sessions/SessionsPage'
 import AgentsPage from './agents/AgentsPage'
@@ -25,7 +25,7 @@ import OverviewPage from './overview/OverviewPage'
 import CronPage from './cron/CronPage'
 import { describeSchedule, draftSchedule, filterRows as filterJobs, jobRows, nextRun, nextRuns, parseCron, runHistory, scheduleDraft, until, type Draft } from './cron/model'
 import KnowledgePage from './knowledge/KnowledgePage'
-import { fileType, formatBytes, kbRows, fileRows, fileStatus, searchHits, similarityPct, snippet } from './knowledge/model'
+import { fileType, formatBytes, isStalePolling, kbRows, fileRows, fileStatus, searchHits, shouldPoll, similarityPct, snippet } from './knowledge/model'
 import UsersPage from './users/UsersPage'
 import { needsAdminGate, pwTooLong, userRows } from './users/model'
 
@@ -83,48 +83,63 @@ test('sessions: search, status chips, agent filter and column sort', () => {
   assert.deepEqual(sortRows(rows, { key: 'updated', dir: 'desc' }).map((r) => r.id), ['a', 'b'])
 })
 
-// ── agents ──
-const AGENTS = {
-  agents: [
-    { id: 'a1', name: 'Research bot', description: '', instructions: 'Cite sources.\nBe brief.', model: 'gpt-4o', temperature: 0.2, tools: ['web_search', { name: 'calc' }, 3], created_at: 1763200000, updated_at: 1763203600 },
-    { id: 'gw', name: 'Router', description: 'Routes requests', model: 'gpt-4o-mini', source: 'gateway', created_at: 1763100000 },
-    { name: 'no id' },
-  ],
-  count: 3,
-}
+// ── agents（ragbase P4：自定义智能体——模型重写为 /api/v1/agents 契约）──
+const AGENT_OUT = [
+  { id: 1, user_id: 1, name: '财务助手', description: '财报解读', system_prompt: '你是财务专家。',
+    mode: 'rag', kb_id: 3, kb_name: '财务库', skill_ids: [], skill_names: [], mcp_ids: null, mcp_names: [],
+    enabled: true, create_time: NOW, update_time: NOW },
+  { id: 2, user_id: 0, name: 'ops-bot', description: '', system_prompt: '',
+    mode: 'agent', kb_id: null, kb_name: null, skill_ids: [5, 6], skill_names: ['deploy', 'docs'],
+    mcp_ids: [1], mcp_names: ['fs'], enabled: false, create_time: NOW, update_time: NOW },
+]
 
-test('agents: rows from /api/agents/definitions, code-registered agents read-only, no id dropped', () => {
-  const rows = agentRows(AGENTS)
-  assert.deepEqual(rows.map((r) => [r.id, r.name, r.tools, r.fromCode, r.status]), [
-    ['a1', 'Research bot', ['web_search', 'calc'], false, 'active'],
-    ['gw', 'Router', [], true, 'active'],
+test('agents: rows from /api/v1/agents, no id dropped, render helpers carried', () => {
+  const rows = agentRows(AGENT_OUT)
+  assert.deepEqual(rows.map((r) => [r.id, r.name, r.mode, r.userId, r.enabled]), [
+    [1, '财务助手', 'rag', 1, true],
+    [2, 'ops-bot', 'agent', 0, false],
   ])
-  assert.equal(rows[1].temperature, 0.7, 'a missing temperature reads as the server default')
-  assert.equal(rows[1].updated, rows[1].created, 'updated falls back to created')
-  assert.equal(summaryOf(rows[0]), 'Cite sources.', 'no description: the first line of the instructions')
-  assert.deepEqual([monogram('Research bot'), monogram('writer'), monogram('code_reviewer')], ['RB', 'W', 'CR'])
-  assert.deepEqual(agentRows({}), [])
+  assert.equal(rows[0].kbName, '财务库')
+  assert.deepEqual(rows[1].skillNames, ['deploy', 'docs'])
+  assert.deepEqual(rows[1].mcpIds, [1])
+  assert.deepEqual(agentRows([{ name: 'no id' }]), [], '无 id 的行丢弃')
+  assert.deepEqual(agentRows({ agents: AGENT_OUT }), [], '裸数组契约：非数组 payload → 空')
+  assert.deepEqual([monogram('财务助手'), monogram('Research bot'), monogram('code_reviewer')], ['财务', 'RB', 'CR'])
+  assert.equal(summaryOf(rows[0]), '财报解读')
+  assert.equal(summaryOf({ ...rows[0], description: '' }), '你是财务专家。', '无描述：人设首行')
 })
 
-test('agents: search, model filter, sort and the model list', () => {
-  const rows = agentRows(AGENTS)
-  assert.deepEqual(filterAgents(rows, { query: 'route', model: null }).map((r) => r.id), ['gw'])
-  assert.deepEqual(filterAgents(rows, { query: 'cite', model: null }).map((r) => r.id), ['a1'])
-  assert.deepEqual(filterAgents(rows, { query: '', model: 'gpt-4o' }).map((r) => r.id), ['a1'])
-  assert.deepEqual(sortAgents(rows, { key: 'name', dir: 'desc' }).map((r) => r.id), ['gw', 'a1'])
-  assert.deepEqual(sortAgents(rows, { key: 'tools', dir: 'desc' }).map((r) => r.id), ['a1', 'gw'])
-  assert.deepEqual(modelOptions({ models: ['gpt-4o', 7] }, 'local-llama'), ['local-llama', 'gpt-4o'])
-})
-
-test('agents: the form draft, its checks and the request body', () => {
-  const blank = draftOf(null, 'gpt-4o-mini')
-  assert.equal(blank.model, 'gpt-4o-mini')
-  assert.equal(draftError(blank), 'Give the agent a name.')
-  assert.equal(draftError({ ...blank, name: 'A', temperature: '3' }), 'Temperature is a number from 0 to 2.')
-  assert.equal(draftError({ ...blank, name: 'A', temperature: '' }), 'Temperature is a number from 0 to 2.')
-  const row = agentRows(AGENTS)[0]
-  const body = { name: 'Researcher', description: '', model: 'gpt-4o', temperature: 0.2, instructions: 'Cite sources.\nBe brief.', system_prompt: '' }
-  assert.deepEqual(payloadOf({ ...draftOf(row, 'x'), name: ' Researcher ' }), body)
+test('agents: the form draft, mode-conditional clearing, and the request bodies', () => {
+  const rows = agentRows(AGENT_OUT)
+  const blank = emptyForm()
+  assert.ok(!formComplete(blank), 'name 必填')
+  assert.ok(formComplete({ ...blank, name: 'x' }))
+  // 切 rag：技能/MCP 清空、kb 保留
+  const rag = clearInertFields({ ...blank, name: 'a', mode: 'agent', kbId: '3', skillIds: [1], mcpIds: [2] }, 'rag')
+  assert.deepEqual(rag.skillIds, [])
+  assert.equal(rag.mcpIds, null)
+  assert.equal(rag.kbId, '3')
+  // 切 agent：kb 清空、技能/MCP 保留
+  const agent = clearInertFields({ ...rag, kbId: '3', skillIds: [7], mcpIds: [2] }, 'agent')
+  assert.equal(agent.kbId, '')
+  assert.deepEqual(agent.skillIds, [7])
+  assert.deepEqual(agent.mcpIds, [2])
+  // create body：模式分支只写各自字段（rag：kb_id 带值、skill/mcp 空）
+  assert.deepEqual(toCreateBody(rag), {
+    name: 'a', description: '', system_prompt: '', mode: 'rag', kb_id: 3, skill_ids: [], mcp_ids: [], enabled: true,
+  })
+  const abody = toCreateBody(agent)
+  assert.equal(abody.kb_id, null, 'agent 模式不绑库')
+  assert.deepEqual(abody.skill_ids, [7])
+  assert.deepEqual(abody.mcp_ids, [2])
+  // 编辑：rowToForm 往返 + PUT 全量
+  const form = rowToForm(rows[1])
+  assert.equal(form.enabled, false)
+  assert.deepEqual(form.skillIds, [5, 6])
+  assert.deepEqual(form.mcpIds, [1])
+  const put = toUpdateBody({ ...form, name: ' ops-bot ' })
+  assert.equal(put.name, 'ops-bot')
+  assert.equal(put.enabled, false)
 })
 
 // ── knowledge（ragbase：上游平铺条目模型已移除，helpers 留给两级页用）──
@@ -164,6 +179,30 @@ test('knowledge v2: similarity reads an L2 distance, smaller is more relevant', 
   assert.ok(similarityPct(2)! < similarityPct(1)!)
   assert.equal(similarityPct(null), null)
   assert.equal(similarityPct(-1), null)
+})
+
+test('knowledge v2 P1: shouldPoll stays on only while a row is pending/processing', () => {
+  // P1 异步摄取：存在非终态行 → 列表需要轮询；全部终态（含失败）即停
+  const mk = (status: string) => fileRows([{ id: 1, filename: 'a.md', status, chunk_count: 0, create_time: KB_TIME }])
+  assert.equal(shouldPoll(mk('pending')), true, '等待索引 → 轮询')
+  assert.equal(shouldPoll(mk('processing')), true, '索引中 → 轮询')
+  assert.equal(shouldPoll(mk('success')), false, '已索引 → 停')
+  assert.equal(shouldPoll(mk('failed')), false, '失败（终态）→ 停')
+  assert.equal(shouldPoll([]), false, '空列表 → 停')
+  const mixed = fileRows([
+    { id: 1, filename: 'a.md', status: 'success', chunk_count: 1, create_time: KB_TIME },
+    { id: 2, filename: 'b.md', status: 'processing', chunk_count: 0, create_time: KB_TIME },
+  ])
+  assert.equal(shouldPoll(mixed), true, '任一行非终态 → 轮询')
+})
+
+test('knowledge v2 P1: isStalePolling trips the 60s manual-reingest hint', () => {
+  // 终审 I5（设计 §4）：轮询起点后 60s 仍未终态 → 页面提示手动重新索引
+  const start = 1_000_000
+  assert.equal(isStalePolling(null, start + 61_000), false, '未在轮询 → 永不提示')
+  assert.equal(isStalePolling(start, start + 59_000), false, '59s → 还没到')
+  assert.equal(isStalePolling(start, start + 60_001), true, '超过 60s → 提示')
+  assert.equal(isStalePolling(Number.NaN, start + 61_000), false, '非法起点不误报')
 })
 
 test('knowledge v2: search hits keep filename and content', () => {
@@ -366,6 +405,8 @@ test('each page is the browser half of its record and registers only when listed
     ['builtin.agents', 'agents'],
     ['builtin.knowledge', 'knowledge'],
     ['builtin.users', 'users'],
+    ['builtin.skills', 'skills'],
+    ['builtin.mcp', 'mcp'],
     ['builtin.logs', 'logs'],
     ['builtin.config', 'config'],
     ['builtin.cron', 'cron'],
@@ -385,8 +426,9 @@ afterEach(() => resetLayoutsForTests())
 const html = (C: ComponentType<{ page: ShellPage }>, id: string) => renderToStaticMarkup(createElement(C, { page: page(id) }))
 
 test('the classic frame keeps the legacy view (no layout on screen)', async () => {
-  // ragbase 例外：knowledge/users 无 legacy 视图，任何帧都直接渲染 React 页（终审 I3）
-  for (const [C, id] of [[SessionsPage, 'sessions'], [AgentsPage, 'agents'], [LogsPage, 'logs'], [SettingsPage, 'config'], [OverviewPage, 'overview'], [CronPage, 'cron']] as const) {
+  // ragbase 例外：knowledge/users/agents 无 legacy 视图，任何帧都直接渲染 React 页
+  // （终审 I3 + P4：agents 重写为原生卡片画廊页，退出本断言循环）
+  for (const [C, id] of [[SessionsPage, 'sessions'], [LogsPage, 'logs'], [SettingsPage, 'config'], [OverviewPage, 'overview'], [CronPage, 'cron']] as const) {
     // The legacy host is the shell's own lazy chunk: render through Suspense.
     const { prelude } = await prerender(createElement(C, { page: page(id) }))
     const out = await new Response(prelude).text()
@@ -405,8 +447,8 @@ test('inside a layout each page draws its Pro template with no server data yet',
   assert.match(sessions, /aria-pressed="true"[^>]*>All</)
   const agents = html(AgentsPage, 'agents')
   assert.match(agents, /data-aiui-app-page="agents"/)
-  assert.match(agents, /data-aiui-template="list"/)
-  assert.match(agents, /role="status" aria-label="Loading agents"/, 'a skeleton, not a bare Loading…')
+  assert.match(agents, /智能体/, 'P4 原生卡片画廊页（无 list-detail 模板）')
+  assert.match(agents, /新建智能体/)
   assert.match(html(LogsPage, 'logs'), /data-aiui-app-page="logs"[\s\S]*aria-label="Clear the log"/)
   assert.match(html(SettingsPage, 'config'), /Loading settings/)
   const overview = html(OverviewPage, 'overview')

@@ -1,446 +1,363 @@
 /**
- * Agents (ProList.dc.html), the app shell's page for `agents` inside a
- * layout: a toolbar (search, "/" to focus; a model filter; one "New agent"
- * button), a sortable table (monogram, name, description, model, tools,
- * updated, status), a detail panel for the selected agent (every field,
- * Edit, Duplicate, Training history, Delete with a confirmation) and the
- * create/edit form in that same panel; Enter on a row edits it. On a phone
- * the panel replaces the list (app-pages.css, data-drill-in) and its close
- * button goes back.
+ * Agents (ragbase P4, design 2026-12-17): the app shell's page for `agents` —
+ * direction B's card gallery (pagebar title row, filter bar, card grid) with
+ * the edit form in a Modal. Custom agents compose KB / skills / MCP
+ * connections with a persona prompt; the card's 「开始对话」 deep-links to
+ * /chat?agent=<name> where the chat page renders the agent's identity.
  *
- * Data: the agents_crud feature (GET/POST /api/agents/definitions,
- * PUT/DELETE …/{id}, POST /api/agents/duplicate/{id}, GET /api/agents/models).
- * Agents the app registers in code (`source: gateway`) cannot be updated or
- * deleted there, so they get Duplicate only.
+ * Write access follows the backend: own rows for everyone, shared-pool rows
+ * (userId 0) only for admin. Theme-follow contract: no colours hardcoded —
+ * every surface goes through the shell tokens (design §7.0).
  */
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { Bot, CopyPlus, FlaskConical, PenLine, Plus, RotateCw, SearchX, Trash, TriangleAlert } from 'lucide-react'
-import { ListDetail, ListPagination, type ListColumn, type ListSort } from '@/components/page/ListDetail'
-import { Facts, TemplateSearch } from '@/components/page/parts'
+import { useMemo, useState, type ReactNode } from 'react'
+import { Bot, CircleAlert, MessageCircle, MoreHorizontal, PenLine, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Spinner } from '@/components/ui/spinner'
+import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { notify } from '@/sdk/notify'
-import { fetchJson, navigate, useManifest } from '@/sdk/services'
-import { ago, fullTime, inLayoutOnly, useJson, useNow } from '../shared'
+import { fetchJson } from '@/sdk/services'
+import { useJson } from '../shared'
 import { Pill } from '../ui'
 import { Modal, ModalActions } from '../Modal'
-import {
-  agentRows, defaultModel, draftError, draftOf, filterAgents, modelOptions, monogram, payloadOf, sortAgents, statusLabel, summaryOf,
-  type AgentDraft, type AgentRow,
-} from './model'
+import { agentRows, clearInertFields, emptyForm, formComplete, monogram, rowToForm, summaryOf, toCreateBody, toUpdateBody, type AgentForm, type AgentMode, type AgentRow } from './model'
 
-const API = '/api/agents/definitions'
-const PAGE_SIZE = 20
-const ALL = '__all__'
-/** The panel's id while it holds the create form (no row has it). */
-const NEW = '__new__'
-const PHONE = '(max-width: 639px)'
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
-const subscribePhone = (cb: () => void) => {
-  const mq = window.matchMedia(PHONE)
-  mq.addEventListener('change', cb)
-  return () => mq.removeEventListener('change', cb)
-}
-const usePhone = () => useSyncExternalStore(subscribePhone, () => window.matchMedia(PHONE).matches, () => false)
-const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
-const LABEL = 'text-2xs font-medium tracking-wide text-tier-3 uppercase'
-
-function Monogram({ name, large }: { name: string; large?: boolean }) {
+function StateBlock({ icon, title, line, action, alert }: { icon: ReactNode; title: string; line: ReactNode; action?: ReactNode; alert?: boolean }) {
   return (
-    <span aria-hidden className={cn('flex shrink-0 items-center justify-center bg-accent-soft font-semibold text-link', large ? 'size-10 rounded-lg text-sm' : 'size-6 rounded-sm text-2xs')}>
+    <div role={alert ? 'alert' : undefined} className="flex w-full flex-col items-center gap-3 py-10 text-center">
+      <span aria-hidden className={cn('flex size-10 items-center justify-center rounded-lg [&_svg]:size-5', alert ? 'bg-danger-soft text-destructive' : 'bg-muted text-muted-foreground')}>{icon}</span>
+      <p className="m-0 text-base font-medium text-foreground">{title}</p>
+      <p className="m-0 max-w-sm text-sm text-muted-foreground">{line}</p>
+      {action}
+    </div>
+  )
+}
+
+function CardTile({ name, off }: { name: string; off?: boolean }) {
+  return (
+    <span aria-hidden className={cn('flex size-9 shrink-0 items-center justify-center rounded-full text-sm font-semibold', off ? 'bg-muted text-muted-foreground' : 'bg-accent-soft text-foreground')}>
       {monogram(name)}
     </span>
   )
 }
 
-function StatusPill({ row }: { row: AgentRow }) {
-  if (row.fromCode) return <Pill tone="info">In code</Pill>
-  return <Pill tone={row.status === 'active' ? 'ok' : 'idle'}>{statusLabel(row.status)}</Pill>
+const modeLabel = (mode: AgentMode) => (mode === 'rag' ? '知识库问答' : '工具智能体')
+
+/** One agent card. Writable rows get the live switch and the edit/delete menu. */
+function AgentCard({ row, writable, onToggle, onEdit, onDelete, onChat, busy }: {
+  row: AgentRow
+  writable: boolean
+  onToggle(row: AgentRow, enabled: boolean): void
+  onEdit(row: AgentRow): void
+  onDelete(row: AgentRow): void
+  onChat(row: AgentRow): void
+  busy: boolean
+}) {
+  const off = !row.enabled
+  return (
+    <div className={cn(
+      'flex flex-col gap-3 rounded-2xl border border-hairline bg-card px-5 py-4 shadow-xs transition-shadow hover:shadow-md',
+      off && 'bg-muted/60',
+    )}>
+      <div className="flex items-center gap-3">
+        <CardTile name={row.name} off={off} />
+        <span className={cn('min-w-0 flex-1 truncate text-[15px] font-semibold tracking-[-0.01em]', off && 'text-muted-foreground')}>{row.name}</span>
+        {writable ? <Switch checked={row.enabled} disabled={busy} onCheckedChange={(v) => onToggle(row, v)} aria-label={`${row.enabled ? '停用' : '启用'} ${row.name}`} /> : null}
+      </div>
+      <p className="m-0 line-clamp-2 min-h-[2.9em] text-sm leading-normal text-muted-foreground">{summaryOf(row) || '—'}</p>
+      <div className="mt-auto flex flex-col gap-2 border-t border-hairline pt-3">
+        <div className="flex items-center gap-2">
+          <Pill tone="info">{modeLabel(row.mode)}</Pill>
+          <Pill tone={row.userId === 0 ? 'info' : 'idle'}>{row.userId === 0 ? '共享' : '个人'}</Pill>
+          <span className="flex-1" />
+          {writable ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon-sm" aria-label={`${row.name} 的操作`}><MoreHorizontal /></Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={() => onEdit(row)}><PenLine />编辑…</DropdownMenuItem>
+                <DropdownMenuItem variant="destructive" onSelect={() => onDelete(row)}><Trash2 />删除…</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
+          {row.enabled ? <Pill tone="ok">已启用</Pill> : <Pill tone="idle">已停用</Pill>}
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+            {row.mode === 'rag'
+              ? (row.kbName ? `库 · ${row.kbName}` : '库 · 全库融合')
+              : `技能 ${row.skillNames.length} · MCP ${row.mcpIds === null ? '全部' : row.mcpIds.length}`}
+          </span>
+          {row.enabled ? (
+            <Button size="sm" variant="outline" onClick={() => onChat(row)}>
+              <MessageCircle aria-hidden />开始对话
+            </Button>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+const LABEL = 'flex flex-col gap-1.5 text-sm font-medium text-foreground'
+
+interface MultiOpt { id: number; label: string }
+
+/** Checkbox multi-select list（技能 / MCP 连接共用）。 */
+function CheckList({ options, checked, onToggle, empty }: {
+  options: MultiOpt[]
+  checked(id: number): boolean
+  onToggle(id: number): void
+  empty: string
+}) {
+  if (options.length === 0) return <p className="m-0 rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">{empty}</p>
+  return (
+    <div className="grid max-h-40 grid-cols-1 gap-1 overflow-y-auto rounded-md border border-hairline p-2">
+      {options.map((o) => (
+        <label key={o.id} className="flex items-center gap-2 rounded px-1 py-0.5 text-sm text-foreground hover:bg-muted">
+          <Checkbox checked={checked(o.id)} onCheckedChange={() => onToggle(o.id)} />
+          <span className="min-w-0 truncate">{o.label}</span>
+        </label>
+      ))}
+    </div>
+  )
+}
+
+/** Create/edit dialog: mode-conditional fields (the other branch stays hidden & cleared). */
+function AgentDialog({ row, onClose, onSaved }: { row: AgentRow | null; onClose(): void; onSaved(): void }) {
+  const [form, setForm] = useState<AgentForm>(() => (row ? rowToForm(row) : emptyForm()))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const kbs = useJson<{ items?: unknown[] } | unknown[]>('/api/v1/kb')
+  const skills = useJson<unknown>('/api/v1/skills')
+  const mcps = useJson<unknown>('/api/v1/mcp')
+  const set = (patch: Partial<AgentForm>) => setForm((f) => ({ ...f, ...patch }))
+
+  const kbOptions: MultiOpt[] = useMemo(() => {
+    const list = Array.isArray(kbs.data) ? kbs.data : Array.isArray(kbs.data?.items) ? kbs.data.items : []
+    return list.map((raw) => {
+      const p = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+      return { id: typeof p.id === 'number' ? p.id : 0, label: typeof p.name === 'string' ? p.name : '' }
+    }).filter((o) => o.id && o.label)
+  }, [kbs.data])
+  const skillOptions: MultiOpt[] = useMemo(() => {
+    const list = Array.isArray(skills.data) ? skills.data : []
+    return list.map((raw) => {
+      const p = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+      return { id: typeof p.id === 'number' ? p.id : 0, label: typeof p.name === 'string' ? p.name : '' }
+    }).filter((o) => o.id && o.label)
+  }, [skills.data])
+  const mcpOptions: MultiOpt[] = useMemo(() => {
+    const list = Array.isArray(mcps.data) ? mcps.data : []
+    return list.map((raw) => {
+      const p = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+      return { id: typeof p.id === 'number' ? p.id : 0, label: typeof p.server_name === 'string' ? p.server_name : '' }
+    }).filter((o) => o.id && o.label)
+  }, [mcps.data])
+
+  const agent = form.mode === 'agent'
+  const complete = formComplete(form)
+
+  const setMode = (mode: AgentMode) => set(clearInertFields(form, mode))
+  const toggleSkill = (id: number) =>
+    set({ skillIds: form.skillIds.includes(id) ? form.skillIds.filter((x) => x !== id) : [...form.skillIds, id] })
+  const toggleMcp = (id: number) => {
+    // null = 全选态：首次改动展开为显式列表（语义不变，之后逐个增删）
+    const cur = form.mcpIds === null ? mcpOptions.map((o) => o.id) : form.mcpIds
+    set({ mcpIds: cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id] })
+  }
+  const mcpChecked = (id: number) => (form.mcpIds === null ? true : form.mcpIds.includes(id))
+
+  const save = async () => {
+    if (!complete) { setError('请补全字段：名称必填（中英文/数字/下划线/连字符，禁空格）。'); return }
+    setBusy(true)
+    setError(null)
+    try {
+      // 模式条件字段：另一分支已在 clearInertFields 清空，这里按当前模式全量提交
+      await (row
+        ? fetchJson(`/api/v1/agents/${row.id}`, { method: 'PUT', body: toUpdateBody(form) })
+        : fetchJson('/api/v1/agents', { body: toCreateBody(form) }))
+      onSaved()
+    } catch (e) {
+      setError(message(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Modal open onOpenChange={(o) => !o && onClose()} title={row ? `编辑智能体 ${row.name}` : '新建智能体'} description="组合知识库、技能与 MCP 连接，配上人设提示词，就是一个可对话的角色。">
+      <div className="flex flex-col gap-3.5">
+        <div className="flex gap-3.5">
+          <label className={cn(LABEL, 'flex-1')}>
+            名称
+            <Input value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="如 财务助手（禁空格，≤64）" />
+          </label>
+          <label className={cn(LABEL, 'w-52')}>
+            模式
+            <Select value={form.mode} onValueChange={(v) => setMode(v as AgentMode)}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="agent">工具智能体（技能 + MCP）</SelectItem>
+                <SelectItem value="rag">知识库问答（引用来源）</SelectItem>
+              </SelectContent>
+            </Select>
+          </label>
+        </div>
+        <label className={LABEL}>
+          描述
+          <Input value={form.description} onChange={(e) => set({ description: e.target.value })} placeholder="一句话说明角色（出现在卡片与欢迎白）" />
+        </label>
+        <label className={LABEL}>
+          人设提示词
+          <Textarea rows={4} value={form.systemPrompt} onChange={(e) => set({ systemPrompt: e.target.value })} placeholder={'如：你是叙事领域的专家，回答时先给故事梗概再展开细节…'} />
+          <span className="text-xs text-muted-foreground">会拼接在通用工具纪律之前；留空 = 纯通用行为（≤8000 字）。</span>
+        </label>
+        {form.mode === 'rag' ? (
+          <label className={LABEL}>
+            绑定知识库（新会话的初始检索范围；可留空 = 全库融合，会话内可改）
+            <Select value={form.kbId} onValueChange={(v) => set({ kbId: v === '__none__' ? '' : v })}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__none__">全库融合（不绑定）</SelectItem>
+                {kbOptions.map((o) => <SelectItem key={o.id} value={String(o.id)}>{o.label}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </label>
+        ) : (
+          <>
+            <div className={LABEL}>
+              技能（勾选后 agent 按需加载全文；不勾 = 不注入）
+              <CheckList options={skillOptions} checked={(id) => form.skillIds.includes(id)} onToggle={toggleSkill} empty="还没有技能——先去技能页创建。" />
+            </div>
+            <div className={LABEL}>
+              MCP 连接（勾选连接的全部工具；默认全选 = 全部连接）
+              <CheckList options={mcpOptions} checked={mcpChecked} onToggle={toggleMcp} empty="还没有 MCP 连接——管理员可在 MCP 页配置。" />
+            </div>
+          </>
+        )}
+        <div className="flex items-center gap-2">
+          <Switch checked={form.enabled} onCheckedChange={(v) => set({ enabled: v === true })} id="agent-enabled" />
+          <label htmlFor="agent-enabled" className="text-sm text-muted-foreground">启用（可从卡片开始对话）</label>
+        </div>
+        {error && <p role="alert" className="m-0 rounded-md bg-danger-soft px-3 py-2 text-sm text-destructive">{error}</p>}
+      </div>
+      <ModalActions>
+        <Button variant="outline" onClick={onClose}>取消</Button>
+        <Button onClick={() => void save()} disabled={busy || !form.name.trim()}>{row ? '保存' : '创建'}</Button>
+      </ModalActions>
+    </Modal>
+  )
 }
 
 function AgentsPage() {
-  const list = useJson<unknown>(API, 30_000)
-  const models = useJson<unknown>('/api/agents/models')
-  const hasTraining = !!useManifest()?.pages.some((p) => p.id === 'training')
-  const now = useNow()
-  const phone = usePhone()
-  const rows = useMemo(() => agentRows(list.data), [list.data])
-  const usedModels = useMemo(() => [...new Set(rows.map((r) => r.model).filter(Boolean))].sort(), [rows])
-
+  const list = useJson<unknown>('/api/v1/agents')
+  const status = useJson<{ is_admin?: boolean }>('/api/auth/status')
+  const rows = useMemo(() => agentRows(list.data ?? []), [list.data])
+  const admin = status.data ? status.data.is_admin === true : rows.length ? rows[0].userId !== 0 : true
   const [query, setQuery] = useState('')
-  const [model, setModel] = useState(ALL)
-  const [sort, setSort] = useState<ListSort>({ key: 'updated', dir: 'desc' })
-  const [page, setPage] = useState(1)
-  const [selected, setSelected] = useState<string | null>(null)
-  const [editing, setEditing] = useState(false)
-  const [deleting, setDeleting] = useState<AgentRow | null>(null)
-  const searchRef = useRef<HTMLDivElement>(null)
+  const [view, setView] = useState<'all' | 'on' | 'off'>('all')
+  const [editing, setEditing] = useState<AgentRow | null>(null)
+  const [creating, setCreating] = useState(false)
+  const [confirm, setConfirm] = useState<{ title: string; text: string; action: string; run(): Promise<unknown>; done: string } | null>(null)
+  const [busyId, setBusyId] = useState<number | null>(null)
+  const refresh = () => list.reload()
 
-  const shown = useMemo(() => sortAgents(filterAgents(rows, { query, model: model === ALL ? null : model }), sort), [rows, query, model, sort])
-  const pageRows = shown.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
-  /** A new filter starts again at the first page. */
-  const filter = (q: string, m: string) => {
-    setQuery(q)
-    setModel(m)
-    setPage(1)
-  }
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return rows.filter((r) => {
+      if (view === 'on' && !r.enabled) return false
+      if (view === 'off' && r.enabled) return false
+      return !q || r.name.toLowerCase().includes(q) || r.description.toLowerCase().includes(q)
+    })
+  }, [rows, query, view])
 
-  // "/" focuses the search (not while typing elsewhere).
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return
-      const t = e.target as HTMLElement | null
-      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return
-      e.preventDefault()
-      searchRef.current?.querySelector('input')?.focus()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  // 写权限同源后端：own 行人人可写；共享池行（userId 0）仅 admin
+  const writable = (row: AgentRow) => (admin ? true : row.userId !== 0)
 
-  const open = (id: string | null, edit = false) => {
-    setSelected(id)
-    setEditing(edit)
-  }
-  const save = async (row: AgentRow | null, draft: AgentDraft) => {
-    const body = payloadOf(draft)
-    const saved = await fetchJson<{ id?: string }>(row ? `${API}/${encodeURIComponent(row.id)}` : API, { method: row ? 'PUT' : 'POST', body })
-    void notify(row ? `Saved “${body.name}”` : `Created “${body.name}”`, { type: 'success' })
-    list.reload()
-    open(saved?.id ?? row?.id ?? null)
-  }
-  /** Run a request; report the outcome as a toast and refresh the list. */
-  const act = async (fail: string, fn: () => Promise<string>) => {
+  const toggle = async (row: AgentRow, enabled: boolean) => {
+    setBusyId(row.id)
     try {
-      void notify(await fn(), { type: 'success' })
-      list.reload()
+      await fetchJson(`/api/v1/agents/${row.id}`, { method: 'PUT', body: { enabled } })
+      notify(enabled ? `已启用 ${row.name}` : `已停用 ${row.name}`, { type: 'success' })
+      refresh()
     } catch (e) {
-      void notify(`${fail}: ${errorText(e)}`, { type: 'error' })
+      void notify(message(e), { type: 'error' })
+    } finally {
+      setBusyId(null)
     }
   }
-  const duplicate = (row: AgentRow) =>
-    act(`Could not duplicate “${row.name}”`, async () => {
-      const copy = await fetchJson<{ id?: string; name?: string }>(`/api/agents/duplicate/${encodeURIComponent(row.id)}`, { method: 'POST' })
-      open(copy?.id ?? null)
-      return `Created “${copy?.name ?? row.name}”`
-    })
   const remove = (row: AgentRow) =>
-    act(`Could not delete “${row.name}”`, async () => {
-      await fetchJson(`${API}/${encodeURIComponent(row.id)}`, { method: 'DELETE' })
-      if (selected === row.id) open(null)
-      return `Deleted “${row.name}”`
-    })
-  const openTraining = (row: AgentRow) => {
-    navigate('training')
-    const url = new URL(window.location.href)
-    url.searchParams.set('agent_id', row.id)
-    window.history.replaceState(window.history.state, '', url)
+    setConfirm({ title: `删除智能体 ${row.name}？`, text: '删除后其会话回落通用对话；该操作不可撤销。', action: '删除', done: '智能体已删除', run: () => fetchJson(`/api/v1/agents/${row.id}`, { method: 'DELETE' }) })
+  const chat = (row: AgentRow) => {
+    window.location.href = `/chat?agent=${encodeURIComponent(row.name)}`
   }
 
-  const current = selected === NEW ? null : (rows.find((r) => r.id === selected) ?? null)
-  let detail: ReactNode
-  let detailTitle: string | undefined
-  if (selected === NEW || (current && editing)) {
-    detailTitle = current ? `Edit ${current.name}` : 'New agent'
-    detail = (
-      <AgentForm
-        key={current?.id ?? NEW}
-        initial={draftOf(current, defaultModel(models.data))}
-        models={modelOptions(models.data, current?.model)}
-        isNew={!current}
-        onCancel={() => open(current ? current.id : null)}
-        onSave={(d) => save(current, d)}
-      />
+  const skeleton = list.data === null && !list.error
+  const counts = `${rows.length} 个智能体 · ${rows.filter((r) => r.enabled).length} 个已启用`
+  const seg = (id: typeof view, label: string) => (
+    <button type="button" aria-pressed={view === id} onClick={() => setView(id)}
+      className={cn('h-[30px] rounded-md px-3 text-[13px]', view === id ? 'bg-accent-soft font-medium text-foreground' : 'text-muted-foreground hover:text-foreground')}>{label}</button>
+  )
+
+  let body: ReactNode
+  if (skeleton) {
+    body = (
+      <div className="aiui-card-grid px-7 pb-6">
+        {Array.from({ length: 3 }, (_, i) => <Skeleton key={i} className="h-44 rounded-2xl" />)}
+      </div>
     )
-  } else if (current) {
-    detailTitle = current.name
-    detail = (
-      <AgentDetail row={current} now={now} onEdit={() => setEditing(true)} onDuplicate={() => void duplicate(current)} onTraining={hasTraining ? () => openTraining(current) : undefined} onDelete={() => setDeleting(current)} />
+  } else if (list.error && !list.data) {
+    body = <StateBlock alert icon={<CircleAlert />} title="智能体列表加载失败" line={list.error} action={<Button size="sm" variant="outline" onClick={refresh}>重试</Button>} />
+  } else if (filtered.length === 0) {
+    body = rows.length === 0
+      ? <StateBlock icon={<Bot />} title="创建你的第一个智能体" line="组合知识库、技能与 MCP 连接，配上人设提示词，就是一个可对话的角色。" action={<Button size="sm" onClick={() => setCreating(true)}><Plus aria-hidden />新建智能体</Button>} />
+      : <StateBlock icon={<Bot />} title="没有匹配的智能体" line="换个关键词或切换筛选试试。" action={<Button size="sm" variant="outline" onClick={() => { setQuery(''); setView('all') }}>清除筛选</Button>} />
+  } else {
+    body = (
+      <div className="aiui-card-grid px-7 pb-6">
+        {filtered.map((r) => <AgentCard key={r.id} row={r} writable={writable(r)} busy={busyId === r.id} onToggle={(row, enabled) => void toggle(row, enabled)} onEdit={setEditing} onDelete={remove} onChat={chat} />)}
+        <button type="button" onClick={() => setCreating(true)}
+          className="grid min-h-36 place-items-center rounded-2xl border border-dashed border-input text-sm text-muted-foreground hover:text-foreground">
+          ＋ 新建智能体
+        </button>
+      </div>
     )
   }
-
-  const nameCell = (r: AgentRow) => (
-    <span className="flex min-w-0 items-center gap-2.5">
-      <Monogram name={r.name} />
-      <span className="flex min-w-0 flex-col">
-        <span className="truncate font-medium text-foreground">{r.name}</span>
-        {phone && <span className="truncate text-xs font-normal text-muted-foreground">{r.model || 'Default model'}</span>}
-      </span>
-    </span>
-  )
-  const status: ListColumn<AgentRow> = { key: 'status', label: 'Status', render: (r) => <StatusPill row={r} /> }
-  const columns: ListColumn<AgentRow>[] = phone
-    ? [{ key: 'name', label: 'Agent', render: nameCell }, status]
-    : [
-        { key: 'name', label: 'Name', render: nameCell },
-        // The panel shows the description: while it is open the column gives its width to the others.
-        ...(detail ? [] : [{ key: 'summary', label: 'Description', render: (r: AgentRow) => <span className="block max-w-[22rem] truncate">{summaryOf(r) || <span className="text-tier-3">No description</span>}</span> }]),
-        { key: 'model', label: 'Model', render: (r) => <span className="block max-w-[12rem] truncate font-mono text-xs" title={r.model}>{r.model || '—'}</span> },
-        { key: 'tools', label: 'Tools', align: 'end', render: (r) => <span className="tabular-nums">{r.tools.length}</span> },
-        {
-          key: 'updated',
-          label: 'Updated',
-          align: 'end',
-          render: (r) => (
-            <time className="whitespace-nowrap" dateTime={Number.isFinite(r.updated) ? new Date(r.updated).toISOString() : undefined} title={fullTime(r.updated)}>
-              {ago(r.updated, now) || '—'}
-            </time>
-          ),
-        },
-        status,
-      ]
-
-  const newButton = (
-    <Button size="sm" onClick={() => open(NEW, true)}><Plus aria-hidden />New agent</Button>
-  )
-  // No agents yet: the empty state's button is the one way to create one.
-  const toolbar =
-    !list.loading && !list.error && rows.length === 0 ? undefined : (
-      <>
-        <div ref={searchRef} className="min-w-[12rem] flex-1 sm:max-w-xs">
-          <TemplateSearch label="Search agents" value={query} onChange={(q) => filter(q, model)} placeholder="Search agents" shortcut="/" />
-        </div>
-        {usedModels.length > 1 && (
-          <Select value={model} onValueChange={(m) => filter(query, m)}>
-            <SelectTrigger size="sm" aria-label="Model" className="w-44">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ALL}>All models</SelectItem>
-              {usedModels.map((m) => <SelectItem key={m} value={m}>{m}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        )}
-        <span className="flex-1" />
-        {newButton}
-      </>
-    )
-
-  let empty: ReactNode
-  if (list.loading && !list.data) empty = <ListSkeleton />
-  else if (list.error && !list.data)
-    empty = (
-      <EmptyTile bad icon={<TriangleAlert />} title="Agents could not be loaded" text={list.error}>
-        <Button size="sm" variant="outline" onClick={list.reload}><RotateCw aria-hidden />Try again</Button>
-      </EmptyTile>
-    )
-  else if (rows.length === 0)
-    empty = (
-      <EmptyTile icon={<Bot />} title="No agents yet" text="An agent has its own name, model and instructions. Create the first one to get started.">
-        {newButton}
-      </EmptyTile>
-    )
-  else
-    empty = (
-      <EmptyTile icon={<SearchX />} title="No agent matches these filters" text="Try another word, or show every model.">
-        <Button size="sm" variant="outline" onClick={() => filter('', ALL)}>Clear filters</Button>
-      </EmptyTile>
-    )
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-aiui-app-page="agents" data-drill-in="">
-      {list.error && list.data != null && (
-        <p role="alert" className="mx-4 mt-3 flex items-center gap-3 rounded-md bg-danger-soft px-3 py-2 text-sm text-destructive sm:mx-6">
-          <span className="min-w-0 flex-1">Could not refresh the agents: {list.error}</span>
-          <Button size="xs" variant="outline" onClick={list.reload}>Try again</Button>
-        </p>
-      )}
-      <ListDetail<AgentRow>
-        label="Agents"
-        columns={columns}
-        rows={pageRows}
-        selectedId={selected}
-        onSelect={(id) => open(id)}
-        onOpen={(id) => open(id, !rows.find((r) => r.id === id)?.fromCode)}
-        sort={sort}
-        onSort={(key) => setSort((s) => (s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: key === 'tools' || key === 'updated' ? 'desc' : 'asc' }))}
-        toolbar={toolbar}
-        detailTitle={detailTitle}
-        detail={detail}
-        empty={empty}
-        footer={shown.length > 0 ? <ListPagination page={page} pageSize={PAGE_SIZE} total={shown.length} onPage={setPage} hints={!phone} /> : undefined}
-      />
-      <Modal open={!!deleting} onOpenChange={(o) => !o && setDeleting(null)} title="Delete this agent?" description={`“${deleting?.name ?? ''}” is removed for good. This cannot be undone.`}>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-aiui-app-page="agents">
+      <div className="flex items-end gap-4 px-7 pb-4 pt-5">
+        <h1 className="m-0 text-xl font-semibold leading-tight tracking-[-0.01em]">智能体</h1>
+        <span className="pb-0.5 text-[13px] text-muted-foreground">自定义角色 · 知识库 + 技能 + MCP 的组合 · 从卡片进入对话</span>
+        <span className="flex-1" />
+        <Button onClick={() => setCreating(true)}><Plus aria-hidden />新建智能体</Button>
+      </div>
+      <div className="flex items-center gap-2.5 px-7 pb-4">
+        <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索智能体…" className="w-60" />
+        <div className="flex items-center gap-1" role="group" aria-label="按状态筛选">
+          {seg('all', '全部')}{seg('on', '已启用')}{seg('off', '已停用')}
+        </div>
+        <span className="ml-auto text-[13px] text-muted-foreground">{counts}</span>
+      </div>
+      {body}
+      {creating || editing ? <AgentDialog row={editing} onClose={() => { setCreating(false); setEditing(null) }} onSaved={() => { setCreating(false); setEditing(null); refresh(); void notify(editing ? '智能体已保存' : '智能体已创建', { type: 'success' }) }} /> : null}
+      <Modal open={!!confirm} onOpenChange={(o) => !o && setConfirm(null)} title={confirm?.title ?? ''} description={confirm?.text}>
         <ModalActions>
-          <Button variant="outline" onClick={() => setDeleting(null)}>Cancel</Button>
-          <Button variant="destructive" onClick={() => {
-              if (deleting) void remove(deleting)
-              setDeleting(null)
-            }}>Delete</Button>
+          <Button variant="outline" onClick={() => setConfirm(null)}>取消</Button>
+          <Button variant="destructive" onClick={() => { if (confirm) { const c = confirm; setConfirm(null); void c.run().then(() => { refresh(); void notify(c.done, { type: 'success' }) }) } }}>{confirm?.action}</Button>
         </ModalActions>
       </Modal>
     </div>
   )
 }
 
-function EmptyTile({ icon, title, text, bad, children }: { icon: ReactNode; title: string; text: string; bad?: boolean; children: ReactNode }) {
-  return (
-    <div role={bad ? 'alert' : undefined} className="flex w-full flex-col items-center gap-2 py-8 text-center">
-      <span aria-hidden className={cn('mb-1 flex size-10 items-center justify-center rounded-lg [&_svg]:size-5', bad ? 'bg-danger-soft text-destructive' : 'bg-accent-soft text-link')}>
-        {icon}
-      </span>
-      <p className="m-0 text-base font-medium text-foreground">{title}</p>
-      <p className="m-0 max-w-sm text-sm text-muted-foreground">{text}</p>
-      <div className="mt-2 flex gap-2">{children}</div>
-    </div>
-  )
-}
-
-function ListSkeleton() {
-  return (
-    <div role="status" aria-label="Loading agents" data-aiui-skeleton="" className="flex w-full flex-col">
-      <div className="h-9 border-b border-border bg-code" />
-      {[0, 1, 2, 3, 4].map((i) => (
-        <div key={i} className="flex h-10 items-center gap-3 border-b border-border px-3">
-          <Skeleton className="size-6 rounded-sm" />
-          <Skeleton className="h-3 w-28" />
-          <Skeleton className="hidden h-3 max-w-72 flex-1 sm:block" />
-          <Skeleton className="ml-auto h-3 w-20" />
-          <Skeleton className="h-5 w-14 rounded-full" />
-        </div>
-      ))}
-    </div>
-  )
-}
-
-function TextBlock({ label, text }: { label: string; text: string }) {
-  return (
-    <div className="flex flex-col gap-1.5">
-      <span className={LABEL}>{label}</span>
-      {text ? <p className="m-0 max-h-60 overflow-y-auto rounded-md bg-muted px-3 py-2 text-sm whitespace-pre-wrap text-foreground">{text}</p> : <p className="m-0 text-sm text-tier-3">None</p>}
-    </div>
-  )
-}
-
-function AgentDetail({ row, now, onEdit, onDuplicate, onTraining, onDelete }: { row: AgentRow; now: number; onEdit(): void; onDuplicate(): void; onTraining?: () => void; onDelete(): void }) {
-  return (
-    <div className="flex flex-col gap-5">
-      <div className="flex items-center gap-3">
-        <Monogram name={row.name} large />
-        <div className="flex min-w-0 flex-col items-start gap-1">
-          <span className="max-w-full truncate font-mono text-xs text-muted-foreground">{row.model || 'Default model'}</span>
-          <StatusPill row={row} />
-        </div>
-      </div>
-      {row.description && <p className="m-0 text-sm text-muted-foreground">{row.description}</p>}
-      <Facts
-        items={[
-          { label: 'Temperature', value: row.temperature },
-          { label: 'Tools', value: row.tools.length },
-          { label: 'Updated', value: <span title={fullTime(row.updated)}>{ago(row.updated, now) || '—'}</span> },
-          { label: 'Created', value: <span title={fullTime(row.created)}>{ago(row.created, now) || '—'}</span> },
-        ]}
-      />
-      <TextBlock label="Instructions" text={row.instructions} />
-      <TextBlock label="System prompt" text={row.systemPrompt} />
-      {row.tools.length > 0 && (
-        <div className="flex flex-col gap-1.5">
-          <span className={LABEL}>Tools</span>
-          <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
-            {row.tools.map((t) => <li key={t} className="rounded-sm bg-muted px-2 py-0.5 font-mono text-xs text-foreground">{t}</li>)}
-          </ul>
-        </div>
-      )}
-      {row.fromCode && <p className="m-0 text-sm text-muted-foreground">Your app registers this agent in code, so it cannot be edited here. Duplicate it to get an editable copy.</p>}
-      {onTraining && (
-        <Button size="sm" variant="link" className="-ml-2 self-start" onClick={onTraining}><FlaskConical aria-hidden />Training history</Button>
-      )}
-      <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
-        {!row.fromCode && (
-          <Button size="sm" onClick={onEdit}><PenLine aria-hidden />Edit</Button>
-        )}
-        <Button size="sm" variant="outline" onClick={onDuplicate}><CopyPlus aria-hidden />Duplicate</Button>
-        <span className="flex-1" />
-        {!row.fromCode && (
-          <Button size="sm" variant="outline" onClick={onDelete}><Trash aria-hidden />Delete</Button>
-        )}
-      </div>
-    </div>
-  )
-}
-
-function Field({ id, label, help, children }: { id: string; label: string; help?: string; children: ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-1.5">
-      <label htmlFor={id} className="text-sm font-medium text-foreground">{label}</label>
-      {children}
-      {help && <p id={`${id}-help`} className="m-0 text-xs text-tier-3">{help}</p>}
-    </div>
-  )
-}
-
-function AgentForm({ initial, models, isNew, onCancel, onSave }: { initial: AgentDraft; models: readonly string[]; isNew: boolean; onCancel(): void; onSave(d: AgentDraft): Promise<void> }) {
-  const id = useId()
-  const [draft, setDraft] = useState(initial)
-  const [error, setError] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
-  const set = (k: keyof AgentDraft) => (v: string) => setDraft((d) => ({ ...d, [k]: v }))
-  const text = (k: keyof AgentDraft, help?: boolean) => ({ id: `${id}-${k}`, value: draft[k], onChange: (e: { target: { value: string } }) => set(k)(e.target.value), 'aria-describedby': help ? `${id}-${k}-help` : undefined })
-
-  return (
-    <form
-      noValidate
-      aria-label={isNew ? 'New agent' : 'Edit agent'}
-      className="flex flex-col gap-4"
-      onSubmit={(e) => {
-        e.preventDefault()
-        const problem = draftError(draft)
-        setError(problem)
-        if (problem) return
-        setSaving(true)
-        onSave(draft).catch((err: unknown) => {
-          setError(errorText(err))
-          setSaving(false)
-        })
-      }}
-    >
-      <Field id={`${id}-name`} label="Name">
-        <Input {...text('name')} required aria-required autoFocus />
-      </Field>
-      <Field id={`${id}-description`} label="Description" help="One line that says what the agent is for.">
-        <Input {...text('description', true)} />
-      </Field>
-      <div className="grid grid-cols-[minmax(0,1fr)_6.5rem] gap-3">
-        <Field id={`${id}-model`} label="Model">
-          {models.length > 0 ? (
-            <Select value={draft.model} onValueChange={set('model')}>
-              <SelectTrigger id={`${id}-model`} className="w-full">
-                <SelectValue placeholder="Choose a model" />
-              </SelectTrigger>
-              <SelectContent>
-                {models.map((m) => <SelectItem key={m} value={m}>{m}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          ) : (
-            <Input {...text('model')} />
-          )}
-        </Field>
-        <Field id={`${id}-temperature`} label="Temperature">
-          <Input {...text('temperature')} type="number" inputMode="decimal" min={0} max={2} step={0.1} />
-        </Field>
-      </div>
-      <Field id={`${id}-instructions`} label="Instructions" help="What the agent does and how it answers.">
-        <Textarea {...text('instructions', true)} rows={6} />
-      </Field>
-      <Field id={`${id}-systemPrompt`} label="System prompt" help="Optional. Sent before every conversation.">
-        <Textarea {...text('systemPrompt', true)} rows={3} />
-      </Field>
-      {error && <p role="alert" className="m-0 rounded-md bg-danger-soft px-3 py-2 text-sm text-destructive">{error}</p>}
-      <div className="flex justify-end gap-2">
-        <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
-        <Button type="submit" disabled={saving}>
-          {saving && <Spinner size="sm" />}
-          {isNew ? 'Create agent' : 'Save changes'}
-        </Button>
-      </div>
-    </form>
-  )
-}
-
-const AgentsAppPage = inLayoutOnly(AgentsPage)
-export default AgentsAppPage
+export default AgentsPage

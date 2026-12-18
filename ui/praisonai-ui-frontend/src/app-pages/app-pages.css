@@ -3,6 +3,23 @@
  * A row's action menu shows on hover, keyboard focus and selection with a
  * pointer; touch screens always see it.
  */
+
+/* ragbase P3（design §7.0 方向 B）：MCP/技能页的卡片画廊网格。
+   教训：Tailwind 任意值类 [grid-template-columns:repeat(...)] 的转义选择器
+   在部分场景未命中，卡片退化为全宽行——普通类最稳。 */
+[data-aiui-app-page] .aiui-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 1.25rem;
+  align-content: start;
+}
+
+@media (max-width: 767px) {
+  [data-aiui-app-page] .aiui-card-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (hover: hover) {
   [data-aiui-app-page] tr:not(:hover):not(:focus-within):not([aria-selected='true']) .aiui-row-menu:not([aria-expanded='true']) {
     opacity: 0;

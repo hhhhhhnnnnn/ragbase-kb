@@ -73,8 +73,10 @@ def test_agent_mode_merges_mcp_tools_and_warns(mcp_client, session, monkeypatch)
                        [{"server": "demo", "detail": "子进程起不来"}], closed)
     opened = {}
 
-    def fake_open_bundle(db_session, runner, existing_names=None, transport_factories=None):
+    def fake_open_bundle(db_session, runner, existing_names=None, transport_factories=None,
+                         conn_ids=None):
         opened["existing"] = set(existing_names or ())
+        opened["conn_ids"] = conn_ids
         return fake
 
     monkeypatch.setattr(chat_mod, "open_bundle", fake_open_bundle)
@@ -91,6 +93,7 @@ def test_agent_mode_merges_mcp_tools_and_warns(mcp_client, session, monkeypatch)
     assert names[:2] == ["mcp_warning", "tool_call"]
     assert events[0][1] == {"server": "demo", "detail": "子进程起不来"}
     assert "web_search" in opened["existing"]
+    assert opened["conn_ids"] is None  # 未绑定 agent → conn_ids=None = 现状全量连接
     assert events[1][1]["name"] == "mcp_demo_echo"
     tr = dict(events)["tool_result"]
     assert tr["name"] == "mcp_demo_echo" and "echo: hi" in tr["result"]

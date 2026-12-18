@@ -35,10 +35,12 @@ test('rendered: credentials mode with the merged design', () => {
   assert.match(html, /type="password"/)
   assert.match(html, /使用访问令牌/)
   // The workbench preview panel (AGENTS facts, same wording as manifests.py).
+  // P2: agent_with_kb 退役 → 两张能力卡（全库融合语义）。
   assert.match(html, /登录后，回到你的工作台/)
   assert.match(html, /知识库问答/)
-  assert.match(html, /知识库\+智能体/)
+  assert.match(html, /检索你名下的全部知识库/)
   assert.match(html, /通用智能体/)
+  assert.doesNotMatch(html, /知识库\+智能体/)
   // Empty form starts disabled.
   assert.match(html, /disabled/)
 })

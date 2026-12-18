@@ -69,6 +69,7 @@ function sessionsFeed(state: Partial<SessionsState>): SessionsFeed & { selected:
     rename: async () => {},
     remove: async () => {},
     refresh: async () => {},
+    bindKb: async () => {},
   }
 }
 
@@ -102,6 +103,23 @@ test('SessionList shows a skeleton while loading and a note when empty', () => {
   resetLayoutsForTests()
   provideLayoutData('sessions', sessionsFeed({}))
   assert.match(html(createElement(SessionList, {})), /还没有会话。/)
+})
+
+test('SessionList P1: hover actions appear only when the frame gives callbacks', () => {
+  provideLayoutData('sessions', sessionsFeed({
+    sessions: [{ id: 's1', title: '部署会话' }],
+    activeId: null,
+    runningIds: new Set(),
+  }))
+  // ragbase P1/P2：给了 onRename/onDelete/onBindKb → 每行 hover 操作（重命名/锁定库/删除）
+  const withActions = html(createElement(SessionList, { onRename: () => {}, onDelete: () => {}, onBindKb: () => {} }))
+  assert.match(withActions, /data-aiui-session-actions/)
+  assert.match(withActions, /aria-label="重命名「部署会话」"/)
+  assert.match(withActions, /aria-label="锁定知识库「部署会话」"/)
+  assert.match(withActions, /aria-label="删除「部署会话」"/)
+  // 没给回调 → 行保持原样（无操作钮）
+  const plain = html(createElement(SessionList, {}))
+  assert.doesNotMatch(plain, /data-aiui-session-actions/, '默认无操作钮')
 })
 
 test('PhoneTabs: equal columns, the current tab marked, badges', () => {

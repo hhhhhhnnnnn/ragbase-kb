@@ -54,6 +54,17 @@ _MCP_PAGE = {
     "source": "builtin",
 }
 
+_AGENTS_PAGE = {
+    "id": "agents",
+    "title": "智能体",
+    "kind": "native",
+    "icon": "🤖",
+    "group": "智能",
+    "order": 1,
+    "description": "自定义智能体：人设提示词 + 模式 + 绑库 + 技能/MCP 选择；卡片进入对话",
+    "source": "builtin",
+}
+
 _SKILLS_PAGE = {
     "id": "skills",
     "title": "技能",
@@ -86,7 +97,7 @@ MANIFEST = {
         "default": "workbench",
         "userChoice": True,
     },
-    "pages": [_CHAT_PAGE, _SKILLS_PAGE, _KNOWLEDGE_PAGE, _MCP_PAGE, _USERS_PAGE],
+    "pages": [_CHAT_PAGE, _AGENTS_PAGE, _SKILLS_PAGE, _KNOWLEDGE_PAGE, _MCP_PAGE, _USERS_PAGE],
     "blocks": [],
     "toolRenderers": [],
     # run-ledger：插件记录让 run-inspector 挂台账（hasRunLedger，api.ts:14）；

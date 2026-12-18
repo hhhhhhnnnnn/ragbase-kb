@@ -102,6 +102,18 @@ export function fileStatus(status: string): { label: string; tone: KbFileTone } 
   return FILE_STATUS[status] ?? { label: status, tone: 'idle' }
 }
 
+// ragbase P1（async-ingest）：后端上传立即返回 pending，索引在后台执行——
+// 存在非终态行时页面需要轮询；全部终态（含 failed）即停。
+export function shouldPoll(rows: readonly FileRow[]): boolean {
+  return rows.some((r) => r.status === 'pending' || r.status === 'processing')
+}
+
+// ragbase P1 终审 I5（设计 §4：无自动恢复 → 60s 过期提示）：轮询持续超过
+// 限制仍未终态（进程崩溃/重启后注册表丢失）→ 页面提示手动重新索引。
+export function isStalePolling(pollingSince: number | null, now: number, limitMs = 60_000): boolean {
+  return pollingSince != null && Number.isFinite(pollingSince) && now - pollingSince > limitMs
+}
+
 export interface FileRow {
   id: number
   filename: string

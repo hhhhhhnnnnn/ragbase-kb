@@ -41,7 +41,7 @@ function props(pageId: string, viewport: LayoutProps['viewport'] = 'desktop'): L
 
 function sessionsFeed(state: Partial<SessionsState>): SessionsFeed {
   const full: SessionsState = { sessions: [], activeId: null, runningIds: new Set(), loading: false, ...state }
-  return { get: () => full, subscribe: () => () => {}, select: () => {}, create: () => {}, rename: async () => {}, remove: async () => {}, refresh: async () => {} }
+  return { get: () => full, subscribe: () => () => {}, select: () => {}, create: () => {}, rename: async () => {}, remove: async () => {}, refresh: async () => {}, bindKb: async () => {} }
 }
 
 const approvals = (n: number): ApprovalsFeed => ({

@@ -70,7 +70,9 @@ def test_migration_up_adds_tool_mode_with_server_default(tmp_path, monkeypatch):
     ddl = _conv_ddl(_db_path())
     assert "DEFAULT 'ask'" in ddl and "tool_mode" in ddl
 
-    command.downgrade(cfg, "-1")
+    # P4：迁移链已延长（a1b2c3d4e5f6 接在本迁移后）——相对 "-1" 只回退最新层，
+    # 必须用绝对目标 e6f7a8b9c0d1（本迁移前一版）才能卸下 tool_mode 列
+    command.downgrade(cfg, "e6f7a8b9c0d1")
     assert "tool_mode" not in _conv_columns(_db_path())
     command.upgrade(cfg, "head")  # 再升回来，为后续用例留 head 态
 

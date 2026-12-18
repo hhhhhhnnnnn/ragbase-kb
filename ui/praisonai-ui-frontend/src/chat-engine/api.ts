@@ -9,6 +9,7 @@
  * with the gateway token when one is stored.
  */
 import type { AiuiStarter } from './useAiuiRuntime'
+import type { AgentIdentity } from './agentIdentity'
 
 export interface ChatSession {
   id: string
@@ -23,6 +24,8 @@ export interface ChatSession {
   kbName?: string | null
   /** ragbase 工具权限三档（tool-permission-mode）：/api/sessions 行回显会话列值。 */
   toolMode?: 'view' | 'ask' | 'allow'
+  /** ragbase P4：绑定但悬空/停用（前端「原智能体已删除」灰字）。 */
+  agentMissing?: boolean
 }
 
 export interface ChatAgent {
@@ -64,11 +67,12 @@ export function normalizeSession(s: Json): ChatSession | null {
     id,
     title: title ?? `Chat ${id.slice(0, 8)}`,
     untitled: !title,
-    agent: str(s.agent_id) ?? str(s.agent),
+    agent: str(s.agent_name) ?? str(s.agent_id) ?? str(s.agent),
     platform,
     updatedAt: ts(s.updated_at) ?? ts(s.created_at),
     kbId: typeof s.kb_id === 'number' ? s.kb_id : null, // ragbase P1
     kbName: str(s.kb_name) ?? null, // ragbase P1
+    agentMissing: s.agent_missing === true, // ragbase P4
     toolMode: s.tool_mode === 'view' || s.tool_mode === 'ask' || s.tool_mode === 'allow'
       ? (s.tool_mode as 'view' | 'ask' | 'allow')
       : undefined, // ragbase 工具权限三档
@@ -132,6 +136,23 @@ export async function fetchAgents(): Promise<ChatAgent[]> {
     out.push({ name, description: rec ? str(rec.description) : undefined })
   }
   return out
+}
+
+/** ragbase P4：深链锁定身份（GET /api/v1/agents/by-name/{name}；404/网络错 → null = 悬空回落）。 */
+export async function fetchAgentByName(name: string): Promise<AgentIdentity | null> {
+  try {
+    const res = await fetch(`/api/v1/agents/by-name/${encodeURIComponent(name)}`, {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+    })
+    if (!res.ok) return null
+    const p = (await res.json()) as Json
+    const n = str(p.name)
+    if (!n) return null
+    return { name: n, description: str(p.description) ?? '' }
+  } catch {
+    return null
+  }
 }
 
 export async function fetchStarters(): Promise<AiuiStarter[]> {

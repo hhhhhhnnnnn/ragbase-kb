@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.db.models import KB, Conversation, KBChunk, KBFile
+from app.db.models import AgentDefinition, KB, Conversation, KBChunk, KBFile
 from app.services.errors import KbExistsError
 
 NAME_RE = re.compile(r"^[\w-]+$")
@@ -81,6 +81,8 @@ def delete_kb_obj(session: Session, kb: KB) -> None:
     session.execute(delete(KBChunk).where(KBChunk.kb_id == kb.id))
     session.execute(delete(KBFile).where(KBFile.kb_id == kb.id))
     session.execute(update(Conversation).where(Conversation.kb_id == kb.id).values(kb_id=None))
+    # P4 联动：agent 定义的绑库一并置 null（回落全库融合，照会话先例）
+    session.execute(update(AgentDefinition).where(AgentDefinition.kb_id == kb.id).values(kb_id=None))
     session.execute(delete(KB).where(KB.id == kb.id))
     session.commit()
     import shutil

@@ -54,13 +54,17 @@ def consume_ticket(ticket: str):
 
 
 class Conn:
-    __slots__ = ("ws", "session_ids", "principal", "tasks")
+    __slots__ = ("ws", "session_ids", "principal", "tasks", "loop")
 
     def __init__(self, ws, principal, session_ids: set[str] | None = None):
         self.ws = ws
         self.principal = principal
         self.session_ids: set[str] = set(session_ids or ())
         self.tasks: set[asyncio.Task] = set()
+        # P4（T9 fanout 回归裁定）：连接所属的事件循环——chat_ws 协程运行的 portal
+        # 循环。跨连接扇出必须调度到本循环上执行（anyio 流非线程安全：foreign-loop
+        # 直发会竞态丢失唤醒，订阅者无限等待）。握手后由 chat_ws 填充。
+        self.loop: asyncio.AbstractEventLoop | None = None
 
 
 class Manager:
@@ -69,8 +73,12 @@ class Manager:
     def __init__(self) -> None:
         self._conns: list[Conn] = []
 
-    def register(self, ws, principal, session_ids: set[str] | None = None) -> Conn:
+    def register(self, ws, principal, session_ids: set[str] | None = None,
+                 loop: asyncio.AbstractEventLoop | None = None) -> Conn:
+        # P4 终审 Minor 1：loop 与注册原子发布——先 register 后赋值会让其他循环
+        # 观察到 loop=None 而走 foreign-loop 直发路径（同类挂死的小窗口竞态）
         conn = Conn(ws, principal, session_ids)
+        conn.loop = loop
         self._conns.append(conn)
         return conn
 
@@ -79,22 +87,52 @@ class Manager:
             self._conns.remove(conn)
 
     async def send_to_session(self, session_id: str, event: dict) -> bool:
-        """向订阅了该会话的全部连接投递；事件注入 session_id；无人订阅返回 False。"""
+        """向订阅了该会话的全部连接投递；事件注入 session_id；无人订阅返回 False。
+
+        P4 跨循环投递（T9 fanout 回归裁定）：每个连接的 ASGI 任务跑在**自己的**
+        portal 循环上（TestClient 每连接一线程；生产单循环时退化为直发）。anyio 的
+        send/receive 流不是线程安全的——从发送者所在循环直接 await 另一连接的
+        send_json 会竞态丢失唤醒（Event.set 跨线程 no-op/异常）→ 订阅者无限等待。
+        因此：同循环直发；跨循环经 `call_soon_threadsafe` 调度到目标连接自己的循环
+        上执行，异常在该循环内留痕并摘除死连接。"""
         event.setdefault("session_id", session_id)
         delivered = False
-        for conn in list(self._conns):
-            if session_id in conn.session_ids:
-                try:
-                    await conn.ws.send_json(event)
-                    delivered = True
-                except Exception:
-                    self.unregister(conn)  # 死连接顺手摘除
-        if not delivered:
-            from loguru import logger
+        from loguru import logger
 
+        current = asyncio.get_running_loop()
+        for conn in list(self._conns):
+            if session_id not in conn.session_ids:
+                continue
+            try:
+                conn_loop = getattr(conn, "loop", None)
+                if conn_loop is current or conn_loop is None:
+                    await conn.ws.send_json(event)
+                else:
+                    payload = dict(event)
+
+                    def _deliver(c=conn, ev=payload):
+                        c.loop.create_task(_deliver_on_loop(c, ev))
+
+                    conn_loop.call_soon_threadsafe(_deliver)
+                delivered = True
+            except Exception as exc:
+                logger.warning(f"[ws-fanout] send to session={session_id} conn failed: {exc!r}")
+                self.unregister(conn)  # 死连接顺手摘除
+        if not delivered:
             logger.warning(f"[ws-fanout] no subscriber for session={session_id} "
                            f"type={event.get('type')}")
         return delivered
+
+
+async def _deliver_on_loop(conn, event: dict) -> None:
+    """目标连接自己循环上的投递任务：异常留痕并摘除死连接（不再静默）。"""
+    from loguru import logger
+
+    try:
+        await conn.ws.send_json(event)
+    except Exception as exc:
+        logger.warning(f"[ws-fanout] scheduled delivery failed (conn removed): {exc!r}")
+        manager.unregister(conn)
 
 
 manager = Manager()
@@ -207,8 +245,8 @@ def _owned_session(session, principal, sid: str) -> bool:
 async def _ws_chat(conn: Conn, msg: dict, session, run_id: str) -> None:
     """WS chat 全流（身份随连接；附件按身份过滤；事件经 manager 扇出）。"""
     from app.aiui.attachments import apply as attachments_apply, backfill
-    from app.aiui.gateway import (RunIn, _agent_mode, _chat_response, _deps,
-                                  ledger_wrap, translate_events)
+    from app.aiui.gateway import (RunIn, _chat_response, _deps, ledger_wrap,
+                                  resolve_agent, translate_events)
     from app.aiui.session_map import resolve_for_session
     from app.api.schemas import ChatIn
 
@@ -239,14 +277,16 @@ async def _ws_chat(conn: Conn, msg: dict, session, run_id: str) -> None:
     run_registry.register(run_id, payload.session_id or "",
                           question=payload.message, client_turn_id=client_turn_id)
     try:
-        # 终审 I1：首帧同样经会话扇出（多订阅者可见）
-        await manager.send_to_session(session_id, {
-            "type": "run_started", "run_id": run_id, "agent_name": payload.agent,
-            **({"client_turn_id": client_turn_id} if client_turn_id else {})})
         conv = resolve_for_session(session, payload.session_id,
                                    payload.message.strip()[:60] or "新对话",
                                    user=user)
-        mode = _agent_mode(payload.agent)
+        # P4：绑定/解析先于首帧——run_started 回显绑定的名字（不漂移语义的可见面）
+        agent_def, mode, bound_name = resolve_agent(session, user, conv, payload.agent)
+        # 终审 I1：首帧同样经会话扇出（多订阅者可见）
+        await manager.send_to_session(session_id, {
+            "type": "run_started", "run_id": run_id,
+            "agent_name": bound_name if agent_def is not None else payload.agent,
+            **({"client_turn_id": client_turn_id} if client_turn_id else {})})
         # P2 全库融合：未绑库 rag 不再报错，交给 _chat_response 走 kb_service.list_kbs 全库检索
         query, att_meta = attachments_apply(session, payload.attachment_ids,
                                             payload.message, user=user)
@@ -288,12 +328,17 @@ async def _ws_chat(conn: Conn, msg: dict, session, run_id: str) -> None:
             "error": str(exc)})
         return
     except Exception as exc:  # 运行时错误：run_error 尽力收口，不再外泄
+        # P4：吞异常前必须留痕——错误回送自身失败时若无日志，下游订阅者只会
+        # 看到无限等待（T9 fanout 回归实测：run_error 发送失败 → ws 挂死无任何线索）
+        from loguru import logger as _lg
+
+        _lg.warning(f"[ws-chat] run_id={run_id} session={session_id} failed: {exc!r}")
         try:
             await manager.send_to_session(session_id, {
                 "type": "run_error", "run_id": run_id, "session_id": session_id,
                 "error": f"gateway: {exc}"[:500]})
-        except Exception:
-            pass
+        except Exception as _send_exc:
+            _lg.warning(f"[ws-chat] run_id={run_id} error-frame send also failed: {_send_exc!r}")
     finally:
         runs.pop(run_id, None)
 
@@ -310,7 +355,8 @@ async def chat_ws(websocket: WebSocket, token: str = "", ticket: str = "",
         await websocket.close(code=1008)
         return
     await websocket.accept()
-    conn = manager.register(websocket, principal)
+    conn = manager.register(websocket, principal,
+                            loop=asyncio.get_running_loop())
     try:
         while True:
             msg = await websocket.receive_json()

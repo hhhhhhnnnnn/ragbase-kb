@@ -238,6 +238,71 @@ def test_second_approval_round_in_same_turn(sse_client, session, settings, monke
     assert [c["name"] for c in rows[0].tool_calls_json] == ["web_search", "web_search"]
 
 
+def test_resume_uses_bound_agent_subsets(sse_client, session, settings, monkeypatch):
+    """P4（p4-agents 计划 Task 5）：绑定会话 resume——MCP 连接子集与技能子集按
+    conv.agent_id 驱动（Review Focus #5：resume 不重信请求）。"""
+    import app.api.chat as chatmod
+    from app.db.models import AgentDefinition, MCPConnection, Skill
+    from app.mcp import client as mcp_client
+    from tests.test_mcp_client import _FakeSession, _tool
+
+    monkeypatch.setattr(get_settings(), "approval_tools", ["web_search"])
+
+    async def fake_open(st, ctx):
+        return _FakeSession([_tool("echo")])
+
+    monkeypatch.setattr(mcp_client, "_open_session", fake_open)
+
+    u, conv = _user_and_conv(session, "kate")
+    session.add_all([
+        MCPConnection(id=1, server_name="one", transport="sse", url="http://1/sse"),
+        MCPConnection(id=2, server_name="two", transport="sse", url="http://2/sse"),
+    ])
+    s1 = Skill(user_id=0, name="r-skill-a", content="x")
+    s2 = Skill(user_id=0, name="r-skill-b", content="y")
+    session.add_all([s1, s2])
+    session.commit()
+    d = AgentDefinition(user_id=0, name="审批家", mode="agent",
+                        system_prompt="你是审批家。", skill_ids=[s1.id], mcp_ids=[2])
+    session.add(d)
+    session.commit()
+    conv.agent_id = d.id
+    session.commit()
+
+    llm = FakeChat(tokens=["最终", "回答"], tool_script=[
+        {"name": "web_search", "arguments": {"query": "x"}}])
+    sse_client.app.dependency_overrides[get_llm] = lambda: llm
+    headers = _login(sse_client, "kate", "pw-kate")
+    ev1 = _collect(sse_client, headers, {
+        "conversation_id": conv.id, "query": "查一下", "mode": "agent"})
+    assert [n for n, _ in ev1] == ["approval_required", "done"]  # 第一轮即暂停
+
+    captured: dict = {}
+    real_open, real_attach = chatmod.open_bundle, chatmod._attach_skills
+
+    def spy_open(db_session, runner, existing_names=None, transport_factories=None,
+                 conn_ids=None):
+        captured["conn_ids"] = conn_ids
+        return real_open(db_session, runner, existing_names=existing_names,
+                         transport_factories=transport_factories, conn_ids=conn_ids)
+
+    def spy_attach(session_, user_, tools, messages=None, always_tool=False, skill_ids=None):
+        captured["skill_ids"] = skill_ids
+        return real_attach(session_, user_, tools, messages=messages,
+                           always_tool=always_tool, skill_ids=skill_ids)
+
+    monkeypatch.setattr(chatmod, "open_bundle", spy_open)
+    monkeypatch.setattr(chatmod, "_attach_skills", spy_attach)
+    ev2 = _collect_resume(sse_client, headers, conv.id, "approve")
+    names2 = [n for n, _ in ev2]
+    assert names2[:2] == ["tool_call", "tool_result"], names2
+    assert captured["conn_ids"] == {2}, f"resume MCP 子集按 def：{captured['conn_ids']}"
+    assert captured["skill_ids"] == [s1.id], f"resume 技能子集按 def：{captured['skill_ids']}"
+    tools = llm.captured_tools[-1] or []
+    assert "mcp_two_echo" in tools and "mcp_one_echo" not in tools, f"resume 工具面：{tools}"
+    assert "load_skill" in tools, "resume 恒挂 load_skill（P3 语义不变）"
+
+
 def test_resume_error_path_saves_partial(sse_client, session, settings, monkeypatch):
     monkeypatch.setattr(get_settings(), "approval_tools", ["web_search"])
     u, conv = _user_and_conv(session, "jack")

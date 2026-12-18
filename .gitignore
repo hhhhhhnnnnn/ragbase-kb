@@ -14,3 +14,11 @@ __pycache__/
 # M10c(aiui)：前端源码副本的依赖与构建产物（源码 ui/praisonai-ui-frontend/ 入库）
 ui/praisonai-ui-frontend/node_modules/
 app/aiui_static/
+
+# 部署/数据导出包（大文件，严禁入库）
+ragbase-*.tgz
+ragbase-db.sql
+
+# E2E 测试产物
+ui/praisonai-ui-frontend/e2e/.report/
+ui/praisonai-ui-frontend/e2e/.results/

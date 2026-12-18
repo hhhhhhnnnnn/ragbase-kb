@@ -196,7 +196,7 @@ const feed = <S,>(value: S): Feed<S> => ({ get: () => value, subscribe: () => ()
 
 function sessionsFeed(state: Partial<SessionsState>): SessionsFeed {
   const full: SessionsState = { sessions: [], activeId: null, runningIds: new Set(), loading: false, ...state }
-  return { ...feed(full), select: () => {}, create: () => {}, rename: async () => {}, remove: async () => {}, refresh: async () => {} }
+  return { ...feed(full), select: () => {}, create: () => {}, rename: async () => {}, remove: async () => {}, refresh: async () => {}, bindKb: async () => {} }
 }
 
 function chatFeed(state: ChatState): ChatFeed {

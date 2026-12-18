@@ -84,11 +84,15 @@ def _start_connection(runner: LoopRunner, conn, factories: dict):
 
 
 def open_bundle(db_session, runner: LoopRunner, existing_names: set[str] | None = None,
-                transport_factories: dict | None = None) -> McpBundle:
+                transport_factories: dict | None = None,
+                conn_ids: set[int] | None = None) -> McpBundle:
     """遍历 enabled MCPConnection，连接并包装全部工具为 McpBundle。
 
     单 server 失败（连接/列举/未知传输）→ warnings 累积并跳过，其余照常（设计 §10-8）。
-    """
+
+    conn_ids（P4 连接子集，design「chat 接线」）：None = 现状全量 enabled 连接；
+    set[int] = 仅勾选连接（悬空 id 自然不命中，优雅跳过）；空集 = 零连接（空 bundle，
+    无工具无警告——agent 明确不挂任何 MCP）。"""
     factories = transport_factories or {"stdio": stdio_client, "sse": sse_client,
                                         "streamable_http": streamablehttp_client}
     runner.start()
@@ -97,8 +101,10 @@ def open_bundle(db_session, runner: LoopRunner, existing_names: set[str] | None 
     seen = set(existing_names or ())
     lifecycles: list[tuple] = []         # (fut, close_ev)
 
-    for conn in db_session.scalars(
-            select(MCPConnection).where(MCPConnection.enabled == True)):  # noqa: E712
+    q = select(MCPConnection).where(MCPConnection.enabled == True)  # noqa: E712
+    if conn_ids is not None:
+        q = q.where(MCPConnection.id.in_(conn_ids))
+    for conn in db_session.scalars(q):
         try:
             session, fut, close_ev = _start_connection(runner, conn, factories)
             lifecycles.append((fut, close_ev))

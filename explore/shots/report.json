@@ -1,0 +1,104 @@
+[
+  {
+    "file": "a.png",
+    "target": "D:\\GithubDevelop\\Langchain-Chatchat\\explore\\a.html",
+    "name": "A · 表格 + 详情面板",
+    "state": null,
+    "size": "1440x1900",
+    "zoom": 1,
+    "thumb": true,
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "b.png",
+    "target": "D:\\GithubDevelop\\Langchain-Chatchat\\explore\\b.html",
+    "name": "B · 卡片画廊 + Modal 编辑",
+    "state": null,
+    "size": "1440x1900",
+    "zoom": 1,
+    "thumb": true,
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "c.png",
+    "target": "D:\\GithubDevelop\\Langchain-Chatchat\\explore\\c.html",
+    "name": "C · 常驻编辑双栏",
+    "state": null,
+    "size": "1440x1900",
+    "zoom": 1,
+    "thumb": true,
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "sheet.png",
+    "width": 2000,
+    "height": 924,
+    "columns": 3,
+    "items": [
+      {
+        "naturalWidth": 720,
+        "naturalHeight": 950,
+        "scale": 1,
+        "renderScale": 0.8888888888888888,
+        "sourceCrop": {
+          "x": 0,
+          "y": 0,
+          "width": 720,
+          "height": 950
+        },
+        "width": 640,
+        "height": 844,
+        "labelHeight": 32,
+        "x": 24,
+        "y": 24,
+        "label": "A · 表格 + 详情面板",
+        "labelY": 876
+      },
+      {
+        "naturalWidth": 720,
+        "naturalHeight": 950,
+        "scale": 1,
+        "renderScale": 0.8888888888888888,
+        "sourceCrop": {
+          "x": 0,
+          "y": 0,
+          "width": 720,
+          "height": 950
+        },
+        "width": 640,
+        "height": 844,
+        "labelHeight": 32,
+        "x": 680,
+        "y": 24,
+        "label": "B · 卡片画廊 + Modal 编辑",
+        "labelY": 876
+      },
+      {
+        "naturalWidth": 720,
+        "naturalHeight": 950,
+        "scale": 1,
+        "renderScale": 0.8888888888888888,
+        "sourceCrop": {
+          "x": 0,
+          "y": 0,
+          "width": 720,
+          "height": 950
+        },
+        "width": 640,
+        "height": 844,
+        "labelHeight": 32,
+        "x": 1336,
+        "y": 24,
+        "label": "C · 常驻编辑双栏",
+        "labelY": 876
+      }
+    ],
+    "issues": []
+  }
+]

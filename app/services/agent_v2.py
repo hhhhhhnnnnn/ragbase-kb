@@ -73,12 +73,16 @@ def _with_summary(system: str | None, summary: str) -> str | None:
 
 
 def assemble(session: Session, conv: Conversation, query: str, mode: str, *,
-             with_system: bool = True, llm=None) -> list:
+             with_system: bool = True, llm=None, persona: str | None = None) -> list:
     """图输入：[System(+摘要)] + 记忆窗口（BaseMessage 对象）+ 本轮 HumanMessage。
 
     langchain 1.x 不再接受 dict/元组形式——必须传消息对象，否则下游全部劣化为
     PromptTemplate 包装（导致流式内容丢失）。rag 模式传 with_system=False：
     RAG/NO_HIT system 由图内检索节点按检索结果生成；本函数只负责摘要帧。
+
+    persona（P4）：agent 模式 → 拼接在模式提示之前（通用工具纪律保留，spec 裁定
+    「拼接不替换」），与摘要同帧；rag 模式 → 独立 SystemMessage 帧插在摘要帧之前
+    （检索节点仍把 RAG/NO_HIT system 前插到最前——最终顺序 [RAG system, persona, 摘要, …]）。
     """
     s = get_settings()
     rows = list(session.scalars(
@@ -99,12 +103,20 @@ def assemble(session: Session, conv: Conversation, query: str, mode: str, *,
             conv.summary = summary  # 裁定 3：压缩永不删除 message 行——只写 summary 列
             session.commit()
 
-    system = _with_summary(SYSTEM_PROMPTS[mode], summary) if with_system else None
+    system = None
+    if with_system and mode in SYSTEM_PROMPTS:
+        base = SYSTEM_PROMPTS[mode]
+        if persona:
+            base = f"{persona}\n\n{base}"
+        system = _with_summary(base, summary)
     msgs: list = []
     if system:
         msgs.append(SystemMessage(content=system))
-    elif summary:  # rag：检索节点稍后把 RAG system 前插，摘要帧紧随其后
-        msgs.append(SystemMessage(content=_with_summary(None, summary)))
+    else:
+        if persona:
+            msgs.append(SystemMessage(content=persona))
+        if summary:  # rag：检索节点稍后把 RAG system 前插，persona 帧与摘要帧紧随其后
+            msgs.append(SystemMessage(content=_with_summary(None, summary)))
     for r in rows:
         msgs.append(_row_message(r.role, r.content))
     msgs.append(HumanMessage(content=query))

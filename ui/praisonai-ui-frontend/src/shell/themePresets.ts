@@ -13,6 +13,14 @@ export const THEME_PRESET_KEY = 'aiui-theme-preset'
 export const THEME_PRESET_ATTR = 'data-aiui-preset'
 const STYLE_ID = 'aiui-plugin-themes'
 
+/**
+ * ragbase's default preset (P3, design §7.0): Pro Graphite. The upstream
+ * default accent is indigo — a default nobody chose, and one the user
+ * explicitly rejected as "too AI". A viewer's own pick (any of the four
+ * presets) is stored in localStorage and always wins over this default.
+ */
+export const DEFAULT_PRESET_ID = 'pro.graphite'
+
 function declarations(tokens: Readonly<Record<string, string>>): string {
   return Object.entries(tokens)
     .map(([k, v]) => `${k}: ${v};`)
@@ -46,17 +54,23 @@ function readStored(): string | null {
 let selected: string | null | undefined
 const listeners = new Set<() => void>()
 
-function getSelected(): string | null {
-  if (selected === undefined) selected = readStored()
+/** The effective preset id: the stored choice, or the ragbase default (Pro Graphite). */
+export function getSelected(): string | null {
+  if (selected === undefined) selected = readStored() ?? DEFAULT_PRESET_ID
   return selected
 }
 
-/** Pick a preset by id, or null for the app's own theme. */
+/** Test-only: forget the module-level choice cache. */
+export function resetThemePresetForTests(): void {
+  selected = undefined
+}
+
+/** Pick a preset by id, or null for the default preset (persisted as the default's id —
+ * 终审 I4：选「默认」必须跨 reload 一致，曾只删 key 导致刷新回弹）。 */
 export function setThemePreset(id: string | null): void {
-  selected = id
+  selected = id ?? DEFAULT_PRESET_ID
   try {
-    if (id) globalThis.localStorage?.setItem(THEME_PRESET_KEY, id)
-    else globalThis.localStorage?.removeItem(THEME_PRESET_KEY)
+    globalThis.localStorage?.setItem(THEME_PRESET_KEY, selected)
   } catch {
     /* per-viewer convenience only */
   }

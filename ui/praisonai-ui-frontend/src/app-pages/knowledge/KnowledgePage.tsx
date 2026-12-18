@@ -24,11 +24,11 @@ import { fetchJson } from '@/sdk/services'
 import { ago, fullTime, useJson, useNow } from '../shared'
 import { Pill } from '../ui'
 import { Modal, ModalActions } from '../Modal'
-import { fileType, fileRows, fileStatus, kbRows, searchHits, similarityPct, snippet, type FileRow, type Hit, type KbRow, type Segment } from './model'
+import { fileType, fileRows, fileStatus, isStalePolling, kbRows, searchHits, shouldPoll, similarityPct, snippet, type FileRow, type Hit, type KbRow, type Segment } from './model'
 
 const PAGE_SIZE = 20
 const NARROW = '(max-width: 767px)'
-const JOB_LABEL = { queued: '排队中', uploading: '索引中', done: '已添加', failed: '失败' } as const
+const JOB_LABEL = { queued: '排队中', uploading: '上传中', done: '已提交，索引中', failed: '失败' } as const
 
 interface Job { key: number; file: File; state: keyof typeof JOB_LABEL; error?: string }
 interface Confirm { title: string; text: string; action: string; run(): Promise<unknown>; done: string }
@@ -274,6 +274,23 @@ function KbFiles({ kb, narrow, now, onNotice, onBack, onConfirm }: {
   const base = `/api/v1/kb/${encodeURIComponent(kb.name)}`
   const list = useJson<unknown>(`${base}/files`)
   const rows = useMemo(() => fileRows(list.data), [list.data])
+  // ragbase P1（async-ingest）：有行处于 pending/processing → 每 2s 轮询刷新，
+  // 全部终态即停（不留常驻轮询）。reload 走 ref，避免 interval 随渲染重置。
+  const polling = shouldPoll(rows)
+  const reloadRef = useRef(list.reload)
+  reloadRef.current = list.reload
+  useEffect(() => {
+    if (!polling) return
+    const id = window.setInterval(() => reloadRef.current(), 2000)
+    return () => window.clearInterval(id)
+  }, [polling])
+  // 终审 I5（设计 §4）：轮询超过 60s 仍未终态 → 提示服务可能中断，手动重新索引
+  const [pollingSince, setPollingSince] = useState<number | null>(null)
+  useEffect(() => {
+    setPollingSince(polling ? (pollingSince ?? Date.now()) : null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅在 polling 翻转时记起点
+  }, [polling])
+  const stale = isStalePolling(pollingSince, now)
   const [uploading, setUploading] = useState(false)
   const [editing, setEditing] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
@@ -459,6 +476,11 @@ function KbFiles({ kb, narrow, now, onNotice, onBack, onConfirm }: {
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-drill={narrow && current ? '' : undefined}>
+      {stale && (
+        <p role="alert" data-aiui-stale-polling="" className="m-0 mb-2 rounded-md bg-warning-soft px-3 py-2 text-sm text-foreground">
+          文档索引时间过长（超过 60 秒仍未完成），服务可能在索引过程中中断——请稍后在文档操作里「重新索引」，或重启服务后重试。
+        </p>
+      )}
       <ListDetail<Row>
         label={`知识库 ${kb.name}`}
         columns={columns}
@@ -509,7 +531,7 @@ function UploadsDialog({ open, jobs, progress, onClose }: { open: boolean; jobs:
   const finished = jobs.filter((j) => j.state === 'done' || j.state === 'failed').length
   const working = jobs.some((j) => j.state === 'queued' || j.state === 'uploading')
   return (
-    <Modal open={open} onOpenChange={(o) => !o && onClose()} title="上传文档" description="索引完成后，绑定此库的对话即可检索引用。">
+    <Modal open={open} onOpenChange={(o) => !o && onClose()} title="上传文档" description="文件提交后服务器在后台索引；索引完成后，绑定此库的对话即可检索引用。">
       <div className="flex flex-col gap-4">
         <label
           data-over={over || undefined}

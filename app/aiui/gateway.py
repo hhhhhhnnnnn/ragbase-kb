@@ -72,6 +72,53 @@ def _agent_mode(name: str | None) -> str:
     return "agent"  # 缺省/未知 → 通用智能体（不依赖 KB 绑定，恒可用）
 
 
+def _static_mode(name: str | None) -> str:
+    mode = _agent_mode(name)
+    return "rag" if mode == "agent_with_kb" else mode  # P2 模式退役映射收编一处
+
+
+def resolve_agent(session, user, conv, requested_name: str | None):
+    """P4 智能体解析（design「名称与引用解析」节）：会话绑定优先，own > 共享池 > 静态。
+
+    返回 (active_def, mode, bound_name)：
+    - conv.agent_id 已绑且 def 存在且 enabled → (def, def.mode, def.name)——绑定优先
+      不漂移（requested_name 仅在未绑定时生效，裁定 Review Focus #5）；
+    - 未绑定且 requested_name 命中 own>共享池 的 enabled def → 写 conv.agent_id（commit
+      随调用方首条 user 消息事务落库）→ (def, def.mode, def.name)；
+    - 其余（未命中/悬空/停用）→ (None, 静态映射, None)——悬空回落通用对话
+      （Review Focus #1），conv.agent_id 列值保留供 sessions 行 agent_missing 渲染。
+    """
+    from app.db.models import AgentDefinition
+    from sqlalchemy import select as _select
+
+    user = user or DEV_PRINCIPAL  # user=None（SSE 豁免语义/旧直调）与 _deps 同款兜底
+
+    if conv is not None and conv.agent_id is not None:
+        row = session.get(AgentDefinition, conv.agent_id)
+        if row is not None and row.enabled:
+            return row, row.mode, row.name
+        return None, _static_mode(requested_name), None
+    if requested_name:
+        rows = session.scalars(
+            _select(AgentDefinition).where(
+                AgentDefinition.name == requested_name,
+                AgentDefinition.enabled.is_(True),
+                AgentDefinition.user_id.in_([user.id, 0]),
+            )
+        ).all()
+        own = next((r for r in rows if r.user_id == user.id), None)
+        row = own or next((r for r in rows if r.user_id == 0), None)
+        if row is not None:
+            if conv is not None:
+                conv.agent_id = row.id
+                # spec「KB 解析」：def.kb_id 只在绑定时写会话列作初始值（此后每轮读会话列，
+                # 会话内改绑/解锁照旧）；仅 rag 模式且会话未绑库时初始化
+                if row.mode == "rag" and row.kb_id is not None and conv.kb_id is None:
+                    conv.kb_id = row.kb_id
+            return row, row.mode, row.name
+    return None, _static_mode(requested_name), None
+
+
 def _deps(session, user=None):
     """手动物化 chat() 的四个依赖 + 身份（测试 monkeypatch 此函数绕过真实物化）。
 
@@ -314,14 +361,14 @@ async def run_stream(payload: RunIn, session, user=None) -> AsyncIterator[dict]:
     except PermissionError as exc:  # 归属校验（WS 通道 P1 C3 同源；JWT 用户可达本通道后真实触发）
         yield _frame({"type": "run_error", "error": str(exc)})
         return
-    mode = _agent_mode(payload.agent)
-    if mode == "agent_with_kb":
-        # P2 模式退役（设计 §5.5）：旧 agent 名平滑映射 rag（融合检索不要求绑库）
-        mode = "rag"
+    mode = _static_mode(payload.agent)
+    agent_def, mode, bound_name = resolve_agent(session, user, conv, payload.agent)
     query, att_meta = attachments_apply(session, payload.attachment_ids,
                                         payload.message, user=user)
     body = ChatIn(conversation_id=conv.id, query=query, mode=mode, with_steps=True)
-    yield _frame({"type": "run_started", "run_id": run_id, "agent_name": payload.agent})
+    # run_started 回显：active def 回显绑定名；静态/未知回显请求原名（现状契约）
+    yield _frame({"type": "run_started", "run_id": run_id,
+                  "agent_name": bound_name if agent_def is not None else payload.agent})
 
     try:
         resp = _chat_response(body=body, **_deps(session, user=user),

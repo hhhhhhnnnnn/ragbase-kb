@@ -209,3 +209,49 @@ class SkillOut(BaseModel):
     enabled: bool
     create_time: datetime
     update_time: datetime
+
+
+# ── P4 自定义智能体（design 2026-12-17）：own + admin 共享池 CRUD ──
+
+class AgentCreate(BaseModel):
+    name: str = Field(pattern=r"^[\w-]{1,64}$", min_length=1)  # \w 含中文；进深链 URL 与网关参数（禁空格）
+    description: str = Field(default="", max_length=200)       # 卡片/欢迎白显示用
+    system_prompt: str = Field(default="", max_length=8000)    # 人设提示词；空 = 纯通用行为
+    mode: Literal["rag", "agent"] = "agent"
+    kb_id: int | None = None                                   # rag 模式新会话初始绑库；null=全库融合
+    skill_ids: list[int] = Field(default_factory=list)         # 勾选技能（空=不注入）
+    mcp_ids: list[int] | None = None                           # null=全部连接（未配置）；[]=明确不挂
+    enabled: bool = True
+
+
+class AgentUpdate(BaseModel):
+    # kb_id/mcp_ids 的显式 null 是合法语义（解绑 / 全部连接）；其余字段显式 null → 路由层 422
+    name: str | None = Field(default=None, pattern=r"^[\w-]{1,64}$")
+    description: str | None = Field(default=None, max_length=200)
+    system_prompt: str | None = Field(default=None, max_length=8000)
+    mode: Literal["rag", "agent"] | None = None
+    kb_id: int | None = None
+    skill_ids: list[int] | None = None
+    mcp_ids: list[int] | None = None
+    enabled: bool | None = None
+
+
+class AgentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    user_id: int
+    name: str
+    description: str
+    system_prompt: str
+    mode: str
+    kb_id: int | None
+    skill_ids: list[int]
+    mcp_ids: list[int] | None
+    enabled: bool
+    create_time: datetime
+    update_time: datetime
+    # 渲染辅助字段（路由层 join 计算；悬空引用丢弃）
+    kb_name: str | None = None
+    skill_names: list[str] = []
+    mcp_names: list[str] = []
